@@ -15,7 +15,9 @@
  * without interrogating the model. The table is capped at the newest 20
  * rows; recording never throws into the injection path (a failure to
  * record is logged and swallowed — the diagnostic must not break the
- * thing it diagnoses).
+ * thing it diagnoses). Reading the latest row never throws either — a
+ * read failure degrades to "no record" instead of killing the caller
+ * (review Minor 1: `sync-status` prints this line after its own work).
  */
 import { db } from "./db.ts";
 
@@ -56,7 +58,17 @@ export function recordInjectionAttempt(a: InjectionAttempt): void {
 }
 
 export function lastInjectionAttempt(): InjectionAttempt | null {
-  const row = db()
+  // Minor 1: the read never throws (same discipline as the record path).
+  let row: {
+    session_id: string;
+    at_ms: number;
+    ok: number;
+    profile_count: number;
+    project_count: number;
+    error: string | null;
+  } | undefined;
+  try {
+    row = db()
     .prepare(
       `SELECT session_id, at_ms, ok, profile_count, project_count, error
        FROM injection_attempts ORDER BY at_ms DESC, id DESC LIMIT 1`,
@@ -71,6 +83,10 @@ export function lastInjectionAttempt(): InjectionAttempt | null {
         error: string | null;
       }
     | undefined;
+  } catch (err) {
+    console.error("[open-memex] could not read last injection attempt:", err);
+    return null;
+  }
   if (!row) return null;
   return {
     sessionId: row.session_id,
@@ -89,5 +105,5 @@ export function formatInjectionAttempt(a: InjectionAttempt): string {
   if (a.ok) {
     return `ok — session ${id}, ${a.profileCount} profile + ${a.projectCount} project items, ${when}`;
   }
-  return `FAILED — session ${id}, ${a.error ?? "unknown error"}, ${when} (next session retries)`;
+  return `FAILED — session ${id}, ${a.error ?? "unknown error"}, ${when} (a new session retries)`;
 }

@@ -311,7 +311,15 @@ export function injectOnce(
   const { cfg, scope } = state;
   if (!cfg.injectOnFirstTurn) return false;
   if (state.injectedSessions.has(sessionID)) return false;
-  if ((state.injectionFailures.get(sessionID) ?? 0) >= MAX_INJECTION_ATTEMPTS) return false;
+  if ((state.injectionFailures.get(sessionID) ?? 0) >= MAX_INJECTION_ATTEMPTS) {
+    // Gave up on this session: move it to the done set and drop the
+    // failure count, so the maps stay bounded. Deleting the count alone
+    // would reset the cap and retry the session forever — the entry IS
+    // the cap state. The persistent record keeps the failure visible.
+    state.injectedSessions.add(sessionID);
+    state.injectionFailures.delete(sessionID);
+    return false;
+  }
   // D98 (issue #92 part 1): the session used to be marked injected BEFORE
   // the block was built, so one transient failure on the first turn — a
   // throwing graph first-build, a counter write, the host's system push —
@@ -362,7 +370,14 @@ export function surfaceWorkingStateOnce(
   const { cfg, scope } = state;
   if (!cfg.workingStateEnabled) return false;
   if (state.workingStateSessions.has(sessionID)) return false;
-  if ((state.workingStateFailures.get(sessionID) ?? 0) >= MAX_INJECTION_ATTEMPTS) return false;
+  if ((state.workingStateFailures.get(sessionID) ?? 0) >= MAX_INJECTION_ATTEMPTS) {
+    // Same as injectOnce above: cap exhaustion moves the session to the
+    // done set so the failure count can be dropped without resetting
+    // the cap.
+    state.workingStateSessions.add(sessionID);
+    state.workingStateFailures.delete(sessionID);
+    return false;
+  }
   // D98: same mark-on-success discipline as `injectOnce` — the note used
   // to be marked surfaced before it was built, so one transient failure
   // lost it for the session. (No persistent record: the injection table

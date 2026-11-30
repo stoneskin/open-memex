@@ -202,7 +202,7 @@ Context injection happens exactly once per session, guarded by an in-memory
 `experimental.chat.system.transform`, v2: the `context` session hook in
 `src/opencode-v2.ts`). It is not persisted — restarting opencode re-injects
 on the next first turn. D98: the mark lands only after a successful push;
-a failure retries on the next model call, up to 3 attempts, and every
+a failure retries on the next model call (v2 only — v1 retry reachability is unverified), up to 3 attempts, and every
 attempt is recorded persistently (`injection_attempts`, read by `doctor`
 and `sync-status`) — a single transient first-turn failure used to lose
 the block for the whole session with no retry and no visible trace (#92).

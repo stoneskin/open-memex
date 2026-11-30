@@ -1869,9 +1869,11 @@ console.log("== D98 profile selection: preferences first (issue #92 part 2) ==")
 {
   const pref = (id: string) => ({ id, type: "preference" });
   const fact = (id: string) => ({ id, type: "fact" });
-  // The #92 case: oldest preference + 5 newer facts, cap 5 — the
-  // preference must survive and the newest fact drops out.
-  const all = [fact("f5"), fact("f4"), fact("f3"), fact("f2"), fact("f1"), pref("p1")];
+  // The #92 case, production shape: `all` is list({limit: 5}), so the
+  // oldest preference is absent from it and arrives only via the
+  // preferences list — it must survive the cap, and the newest fact
+  // drops out.
+  const all = [fact("f5"), fact("f4"), fact("f3"), fact("f2"), fact("f1")];
   const out = selectProfileItems([pref("p1")], all, 5);
   ok("oldest preference survives the cap", out[0]!.id === "p1" && out.length === 5, out.map((m) => m.id).join(","));
   ok("newest-first order kept inside each group", out.map((m) => m.id).join(",") === "p1,f5,f4,f3,f2", out.map((m) => m.id).join(","));

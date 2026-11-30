@@ -563,7 +563,8 @@ memory from rotting.
 
 On the first turn of every session, open-memex injects an `[OPEN-MEMEX]` block
 into the agent's context with the most recent project memories (default: top 8)
-and your personal preferences (default: top 5). It looks like this:
+and your personal memories (default: top 5, preferences first; the block says
+how many more were left out). It looks like this:
 
 ```text
 [OPEN-MEMEX]
@@ -593,7 +594,9 @@ open-memex sessions start from what is already in context, not from questions:
    session (if any), and the compiled memory map.
 2. If the block is empty or doesn't cover the current task, call `memory_search`
    **once** with the task's keywords (try 2–3 phrasings, both scopes) before
-   concluding anything is missing.
+   concluding anything is missing. If there is no `[OPEN-MEMEX]` block in your
+   context at all, the injection did not run — call `memory_list` with scope
+   `personal` first, then `memory_search`.
 3. Don't ask the user to re-explain what memory already holds — repeated
    "didn't we decide X?" questions are the failure mode open-memex exists to
    prevent. Ask only about what neither the block nor search can answer.

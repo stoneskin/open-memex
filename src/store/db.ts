@@ -167,6 +167,23 @@ CREATE TABLE IF NOT EXISTS embedding_vectors (
 );
 `;
 
+// D98: session-start injection attempts (issue #92). Same discipline as
+// the D77 counters and the D96 vector cache: a small IF NOT EXISTS table
+// outside the rebuildable index, never dropped by a rebuild — the latest
+// row is what `doctor` and `sync-status` report, and there is no
+// Markdown source to rebuild it from. No SCHEMA_VERSION bump: additive.
+const INJECTION_SCHEMA = `
+CREATE TABLE IF NOT EXISTS injection_attempts (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id    TEXT NOT NULL,
+  at_ms         INTEGER NOT NULL,
+  ok            INTEGER NOT NULL,
+  profile_count INTEGER NOT NULL DEFAULT 0,
+  project_count INTEGER NOT NULL DEFAULT 0,
+  error         TEXT
+);
+`;
+
 function userVersion(d: AnyDatabase): number {
   const row = d.prepare("PRAGMA user_version").get() as { user_version: number };
   return row.user_version;
@@ -223,6 +240,7 @@ export function db(): AnyDatabase {
   d.exec(FTS_SCHEMA);
   d.exec(USAGE_SCHEMA);
   d.exec(EMBEDDING_SCHEMA);
+  d.exec(INJECTION_SCHEMA);
   if (userVersion(d) < SCHEMA_VERSION) rebuildIndexSchema(d);
   _db = d;
   return d;

@@ -16,6 +16,7 @@ import {
   nodeSupportsNativeDriver,
 } from "./runtime-floor.ts";
 import { db, backendName } from "./store/db.ts";
+import { lastInjectionAttempt, formatInjectionAttempt } from "./store/injection.ts";
 import { countVectors } from "./store/embeddings.ts";
 import { embeddingModelDir } from "./retrieve/embedding.ts";
 import { createRequire } from "node:module";
@@ -652,9 +653,31 @@ function rerankCheck(): Check {
   };
 }
 
+/**
+ * D98 (issue #92 part 1): report the latest session-start injection
+ * attempt. A failed injection used to be visible only as a `console.error`
+ * on the plugin process's stderr — no OpenCode UI surface shows it — so
+ * the only way to tell was asking the model what was in its context. The
+ * attempts are recorded persistently (see `src/store/injection.ts`), so
+ * this check names the outcome: ok when the latest attempt succeeded (or
+ * nothing was recorded yet — a fresh install), FAIL when it failed, with
+ * the error and the session id. A failure clears itself on the next
+ * successful injection.
+ */
+function injectionCheck(): Check {
+  const name = "last injection";
+  try {
+    const last = lastInjectionAttempt();
+    if (!last) return { name, ok: true, detail: "no session injection recorded yet" };
+    return { name, ok: last.ok, detail: formatInjectionAttempt(last) };
+  } catch (e) {
+    return { name, ok: false, detail: `could not read injection record: ${(e as Error).message}` };
+  }
+}
+
 export async function runDoctor(): Promise<boolean> {
   console.log("open-memex doctor");
-  const checks: Check[] = [nodeCheck(), configCheck(), driverCheck(), scopeCheck(), storageCheck(), lockingCheck(), rerankCheck(), opencodePluginCheck(), vscodeMcpCheck()];
+  const checks: Check[] = [nodeCheck(), configCheck(), driverCheck(), scopeCheck(), storageCheck(), lockingCheck(), rerankCheck(), opencodePluginCheck(), injectionCheck(), vscodeMcpCheck()];
   checks.push(await mcpCheck());
   checks.push(legacyCheck());
   let allOk = true;

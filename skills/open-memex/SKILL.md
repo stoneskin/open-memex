@@ -21,6 +21,10 @@ user:
   the equivalent guidance in the MCP handshake instructions. It carries the top
   project memories, the user's preferences, the working-state note from a
   previous session (if any), and the compiled memory map.
+- If you see no `[OPEN-MEMEX]` block in your context at all, the injection did
+  not run — call `memory_list` with scope `personal` first (preferences live
+  there), then `memory_search` for the task, before concluding anything is
+  missing.
 - If the block is empty or doesn't cover the current task, call `memory_search`
   once with the task's keywords - try 2-3 phrasings and check both scopes -
   before concluding anything is missing.

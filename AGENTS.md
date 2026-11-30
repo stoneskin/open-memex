@@ -170,7 +170,11 @@ same thing, and an agent that reads only one still has to behave. The
 ritual: read the injected `[OPEN-MEMEX]` block (the working-state note and
 the compiled graph outline ride it); if the block is empty or insufficient,
 one `memory_search` with the task's keywords; never ask the user to
-re-explain what memory may already hold. Do not invent tool names for it —
+re-explain what memory may already hold. The no-block fallback ("no
+`[OPEN-MEMEX]` block at all → `memory_list` scope personal first", D98) is
+plugin-path-only — it lives in the skill and the READMEs, not in
+`SERVER_INSTRUCTIONS`, because an MCP client has no injection step to fail
+and its search-first rule already covers a thin brief. Do not invent tool names for it —
 §18's `memory_recall` does not exist — and do not add an MCP tool or CLI
 verb for the ritual.
 
@@ -193,7 +197,15 @@ D73 — one user statement, one memory. The hook and the agent are two writers f
 
 D67 rules for any new pattern: a trigger must be a **statement to the store**, not narration — 记得… / `remind me to…` are deliberately out, and the ambiguous forms require an explicit marker (`别忘了：…`, `don't forget: …`, `don't forget that …`). The 帮/替/我们 family takes the full verb phrase (`记` + optional `住|录`, never followed by a verb continuation) + optional `一下`; the separator boundary applies to the **bare** verb only, so `帮我记一下这个配置` captures while `帮我记得带伞` cannot produce mid-word garbage. Bodies under `MIN_CAPTURE_CHARS` (3) are rejected as fragments — never lower the floor silently; `scanKeywords` returns the drop so `capture --dry-run` and the debug log can report it.
 
-Context injection happens exactly once per session in `experimental.chat.system.transform`, guarded by an in-memory `Set<sessionID>` in `src/index.ts`. It is not persisted — restarting opencode re-injects on the next first turn.
+Context injection happens exactly once per session, guarded by an in-memory
+`Set<sessionID>` in `src/plugin-core.ts` (`injectOnce`; v1:
+`experimental.chat.system.transform`, v2: the `context` session hook in
+`src/opencode-v2.ts`). It is not persisted — restarting opencode re-injects
+on the next first turn. D98: the mark lands only after a successful push;
+a failure retries on the next model call, up to 3 attempts, and every
+attempt is recorded persistently (`injection_attempts`, read by `doctor`
+and `sync-status`) — a single transient first-turn failure used to lose
+the block for the whole session with no retry and no visible trace (#92).
 
 **Working-state note (D89, §3.6) — scratch, not memory.** One ephemeral
 per-project note at `<data root>/working-state/<scope_key>.md` (src/working-state.ts);

@@ -54,6 +54,7 @@ import { graphNeighbours, shortestPath } from "../src/graph/queries.ts";
 import { lintGraph } from "../src/graph/lint.ts";
 import { formatCurationAction, normalizeTitle, planCuration, splitCandidate, inferType, inferTags, formatBatchSummary } from "../src/curate.ts";
 import { rerankCrossLingual, DEFAULT_RERANK_MIN_COSINE } from "../src/retrieve/rerank.ts";
+import { selectProfileItems } from "../src/retrieve/profile-select.ts";
 
 console.log("== jsonc parsing + config invariants (P0) ==");
 {
@@ -1862,6 +1863,24 @@ console.log("== D96 cross-lingual rerank (pure) ==");
   ok("model id accepts a Hugging Face id",
     modelId("Xenova/all-MiniLM-L6-v2") === "Xenova/all-MiniLM-L6-v2" &&
       modelId("paraphrase-multilingual-MiniLM-L12-v2") === "paraphrase-multilingual-MiniLM-L12-v2");
+}
+
+console.log("== D98 profile selection: preferences first (issue #92 part 2) ==");
+{
+  const pref = (id: string) => ({ id, type: "preference" });
+  const fact = (id: string) => ({ id, type: "fact" });
+  // The #92 case: oldest preference + 5 newer facts, cap 5 — the
+  // preference must survive and the newest fact drops out.
+  const all = [fact("f5"), fact("f4"), fact("f3"), fact("f2"), fact("f1"), pref("p1")];
+  const out = selectProfileItems([pref("p1")], all, 5);
+  ok("oldest preference survives the cap", out[0]!.id === "p1" && out.length === 5, out.map((m) => m.id).join(","));
+  ok("newest-first order kept inside each group", out.map((m) => m.id).join(",") === "p1,f5,f4,f3,f2", out.map((m) => m.id).join(","));
+  ok("preference already in the all-list is not duplicated", (() => {
+    const o = selectProfileItems([pref("p1")], [pref("p1"), fact("f1")], 5);
+    return o.length === 2 && o[0]!.id === "p1";
+  })());
+  ok("preferences beyond the cap fill it alone", selectProfileItems([pref("a"), pref("b"), pref("c")], [fact("f1")], 2).length === 2);
+  ok("empty inputs stay empty", selectProfileItems([], [], 5).length === 0);
 }
 
 console.log(fails === 0 ? "\nALL PASS" : `\n${fails} FAILURES`);

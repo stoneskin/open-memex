@@ -11,7 +11,8 @@ import {
   msToRfc3339,
   type Frontmatter,
 } from "./store/markdown.ts";
-import { buildContextBlock } from "./retrieve/inject.ts";
+import { buildContextBlock, type ContextBlock } from "./retrieve/inject.ts";
+import { recordInjectionAttempt } from "./store/injection.ts";
 import { workingStateBlock } from "./working-state.ts";
 import { scanKeywords } from "./capture/keywords.ts";
 import {
@@ -39,8 +40,20 @@ export interface PluginState {
   scope: Scope;
   /** Sessions that already received the one-time context injection. */
   injectedSessions: Set<string>;
+  /**
+   * D98 (issue #92): consecutive failed injection attempts per session.
+   * The once-guard used to be consumed by the attempt itself — a single
+   * transient failure on the first turn lost the block for the whole
+   * session. The session is marked only on a successful push now, and a
+   * failure retries on the next model call, up to this many attempts;
+   * after that the session gives up (and the failure stays visible in the
+   * persistent injection record, so it is diagnosable instead of silent).
+   */
+  injectionFailures: Map<string, number>;
   /** Sessions that already received the D89 working-state surfacing. */
   workingStateSessions: Set<string>;
+  /** D98: same retry discipline as `injectionFailures`, for the note. */
+  workingStateFailures: Map<string, number>;
   /**
    * D73: what the keyword hook stored this session, so the agent can be told
    * before it re-saves the same statement. In memory only, like
@@ -86,7 +99,7 @@ export function bootstrapPlugin(root: string): PluginState {
   } catch (err) {
     console.error("[open-memex] init failed:", err);
   }
-  return { cfg, scope, injectedSessions: new Set<string>(), workingStateSessions: new Set<string>(), captures: new Map(), drops: new Map() };
+  return { cfg, scope, injectedSessions: new Set<string>(), injectionFailures: new Map<string, number>(), workingStateSessions: new Set<string>(), workingStateFailures: new Map<string, number>(), captures: new Map(), drops: new Map() };
 }
 
 /**
@@ -259,6 +272,37 @@ export function captureHandoff(sessionID: string, state: PluginState): string {
  * supplies `push` (v1: output.system.push; v2: the session context hook's
  * system array). Returns true when a block was pushed.
  */
+/**
+ * D98: how many failed injection attempts a session tolerates before the
+ * once-guard gives up on it. A failure is retried on the next model call
+ * (the v2 `context` hook fires before every model call, so the retry lands
+ * on the very next turn); a deterministic failure must not pay for a
+ * rebuild + a stderr line on every turn forever, so the cap stops the
+ * retries — and the persistent injection record keeps the failure visible.
+ */
+export const MAX_INJECTION_ATTEMPTS = 3;
+
+function noteFailure(failures: Map<string, number>, sessionID: string): void {
+  failures.set(sessionID, (failures.get(sessionID) ?? 0) + 1);
+}
+
+function recordAttempt(
+  sessionID: string,
+  ok: boolean,
+  profileCount: number,
+  projectCount: number,
+  error: unknown,
+): void {
+  recordInjectionAttempt({
+    sessionId: sessionID,
+    atMs: Date.now(),
+    ok,
+    profileCount,
+    projectCount,
+    error: ok ? null : error instanceof Error ? error.message : String(error),
+  });
+}
+
 export function injectOnce(
   sessionID: string,
   state: PluginState,
@@ -267,17 +311,40 @@ export function injectOnce(
   const { cfg, scope } = state;
   if (!cfg.injectOnFirstTurn) return false;
   if (state.injectedSessions.has(sessionID)) return false;
-  state.injectedSessions.add(sessionID);
+  if ((state.injectionFailures.get(sessionID) ?? 0) >= MAX_INJECTION_ATTEMPTS) return false;
+  // D98 (issue #92 part 1): the session used to be marked injected BEFORE
+  // the block was built, so one transient failure on the first turn — a
+  // throwing graph first-build, a counter write, the host's system push —
+  // lost the block for the whole session with no retry. The mark now
+  // happens only after a successful push; a failure retries next turn.
+  let built: ContextBlock | null;
   try {
-    const block = buildContextBlock(scope, cfg);
-    if (block) {
-      push(block);
-      return true;
-    }
+    built = buildContextBlock(scope, cfg);
   } catch (err) {
+    noteFailure(state.injectionFailures, sessionID);
+    recordAttempt(sessionID, false, 0, 0, err);
     console.error("[open-memex] context injection failed:", err);
+    return false;
   }
-  return false;
+  if (!built) {
+    // Empty store: nothing a retry could add, so this counts as done —
+    // later turns must not pay for a rebuild on every model call.
+    state.injectedSessions.add(sessionID);
+    recordAttempt(sessionID, true, 0, 0, null);
+    return false;
+  }
+  try {
+    push(built.block);
+  } catch (err) {
+    noteFailure(state.injectionFailures, sessionID);
+    recordAttempt(sessionID, false, built.profileCount, built.projectCount, err);
+    console.error("[open-memex] context injection failed:", err);
+    return false;
+  }
+  state.injectedSessions.add(sessionID);
+  state.injectionFailures.delete(sessionID);
+  recordAttempt(sessionID, true, built.profileCount, built.projectCount, null);
+  return true;
 }
 
 /**
@@ -295,15 +362,31 @@ export function surfaceWorkingStateOnce(
   const { cfg, scope } = state;
   if (!cfg.workingStateEnabled) return false;
   if (state.workingStateSessions.has(sessionID)) return false;
-  state.workingStateSessions.add(sessionID);
+  if ((state.workingStateFailures.get(sessionID) ?? 0) >= MAX_INJECTION_ATTEMPTS) return false;
+  // D98: same mark-on-success discipline as `injectOnce` — the note used
+  // to be marked surfaced before it was built, so one transient failure
+  // lost it for the session. (No persistent record: the injection table
+  // is about the [OPEN-MEMEX] block; a failed note still logs here.)
+  let block: string | null;
   try {
-    const block = workingStateBlock(scope.key, scope.projectName, cfg);
-    if (block) {
-      push(block);
-      return true;
-    }
+    block = workingStateBlock(scope.key, scope.projectName, cfg);
   } catch (err) {
+    noteFailure(state.workingStateFailures, sessionID);
     console.error("[open-memex] working-state surfacing failed:", err);
+    return false;
   }
-  return false;
+  if (!block) {
+    state.workingStateSessions.add(sessionID);
+    return false;
+  }
+  try {
+    push(block);
+  } catch (err) {
+    noteFailure(state.workingStateFailures, sessionID);
+    console.error("[open-memex] working-state surfacing failed:", err);
+    return false;
+  }
+  state.workingStateSessions.add(sessionID);
+  state.workingStateFailures.delete(sessionID);
+  return true;
 }

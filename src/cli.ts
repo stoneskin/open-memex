@@ -13,6 +13,7 @@ import { search, list, countList, hitStateLabel, type SearchStats } from "./retr
 import { applyCrossLingualRerank, embeddingModelDir } from "./retrieve/embedding.ts";
 import { DEFAULT_RERANK_MIN_COSINE } from "./retrieve/rerank.ts";
 import { recordUseful, getUsage, reuseRate, usefulCount, usefulKindFor, deleteUsage, loadReuseReport } from "./store/usage.ts";
+import { lastInjectionAttempt, formatInjectionAttempt } from "./store/injection.ts";
 import { formatReuseReport } from "./reuse-report.ts";
 import { DEFAULT_EXPANSIONS_WEIGHT } from "./retrieve/weights.ts";
 import { formatInventoryLine, truncationNote } from "./retrieve/display.ts";
@@ -1917,6 +1918,12 @@ function positionalArgs(argv: string[], booleans: ReadonlySet<string> = new Set(
     syncScope(PERSONAL_SCOPE.key, "cli");
     try {
       console.log(formatSyncStatus(getSyncStatus(), { cap: Number.POSITIVE_INFINITY }));
+      // D98: same last-injection line as `doctor` — a failed first-turn
+      // injection is visible here without asking the model.
+      const lastInjection = lastInjectionAttempt();
+      console.log(
+        `Last injection: ${lastInjection ? formatInjectionAttempt(lastInjection) : "no session injection recorded yet"}`,
+      );
       // D77-L3: same reuse block as the memory_status tool, uncapped (a
       // human asked; the CLI is where the full list lives).
       const reuse = loadReuseReport(

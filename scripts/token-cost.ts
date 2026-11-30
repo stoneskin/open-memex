@@ -107,8 +107,9 @@ syncScope(FIXTURE_SCOPE.key);
 syncScope(PERSONAL_SCOPE.key);
 
 // --- measure ---
-const block = buildContextBlock(FIXTURE_SCOPE, cfg);
-if (!block) throw new Error("fixture produced an empty context block - fix the fixture");
+const built = buildContextBlock(FIXTURE_SCOPE, cfg);
+if (!built) throw new Error("fixture produced an empty context block - fix the fixture");
+const block = built.block;
 
 const toolText = Object.values(TOOL_DESCRIPTIONS).join("\n");
 

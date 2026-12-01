@@ -217,6 +217,65 @@ Two alternatives:
 If `open-memex` isn't found after installing, your PATH needs attention — see
 [Troubleshooting](#troubleshooting).
 
+### Installing behind Zscaler (or another TLS-intercepting proxy)
+
+On a machine with Zscaler, outbound HTTPS is decrypted and re-signed with
+the company's own root certificate. Browsers trust it because that
+certificate was pushed into the OS store — but npm and Node use their own
+trust store, so the install fails with `SELF_SIGNED_CERT_IN_CHAIN` or
+`UNABLE_TO_GET_ISSUER_CERT_LOCALLY`. Point npm at the Zscaler root
+certificate instead of disabling verification (`strict-ssl=false` never).
+
+**1. Export the Zscaler root certificate** in PEM format. On Windows, open
+`certlm.msc` → Trusted Root Certification Authorities → Certificates →
+find `Zscaler Root CA` → right-click → All Tasks → Export → **Base-64
+encoded X.509 (.CER)**. The exported file is PEM text (it starts with
+`-----BEGIN CERTIFICATE-----`); save it as
+`C:\ZscalerCerts\ZscalerRootCertificate-2048-SHA256.pem`, creating the
+folder if needed. If IT already publishes the certificate, ask them for it
+in PEM format instead of exporting it yourself.
+
+**2. Point npm at it** (PowerShell):
+
+```powershell
+npm config set cafile "C:\ZscalerCerts\ZscalerRootCertificate-2048-SHA256.pem"
+```
+
+**3. Allow open-memex's install scripts.** npm 11.16 introduced
+install-script approvals, and npm 12 blocks unapproved dependency install
+scripts by default; a global install has no `package.json` to record the
+approval in, so it lives in the user config. open-memex ships a
+`postinstall` step that prints the one-line `open-memex init` pointer:
+
+```powershell
+npm config set allow-scripts=open-memex --location=user
+```
+
+**4. Install:**
+
+```powershell
+npm install -g open-memex
+```
+
+Two things that still bite:
+
+- **Wrong export format.** If the file opens as binary instead of text
+  starting with `-----BEGIN CERTIFICATE-----`, you exported DER, not
+  Base-64 — re-export, or convert it:
+  `openssl x509 -inform der -in zscaler-root.cer -out zscaler-root.pem`.
+  If the install still fails on a certificate error after the root alone,
+  your setup may use intermediate certificates: append the
+  intermediate(s) to the same PEM file, one `BEGIN/END CERTIFICATE` block
+  per certificate — Node 22 validates the chain strictly, and a root
+  alone is not always enough.
+- **`cafile` replaces npm's default CA bundle** with just this file. On
+  this machine everything goes through Zscaler, so that is fine — but if
+  you later use the machine off the corporate network and npm starts
+  failing on public packages, remove the setting
+  (`npm config delete cafile`), or use the additive alternative
+  `NODE_EXTRA_CA_CERTS` instead, which adds the Zscaler certificate to
+  Node's built-in list.
+
 ### From source (for contributors)
 
 ```sh

@@ -152,6 +152,35 @@ npm install -g open-memex
 
 装完找不到 `open-memex` 命令，是 PATH 的问题——见[故障排查](#故障排查)。
 
+### 在装了 Zscaler 的机器上安装（或其它 TLS 拦截代理）
+
+装了 Zscaler 的机器上，出站 HTTPS 会被解密再用公司自己的根证书重新签名。浏览器能信任它，是因为这张证书已经被推到了系统证书库里——但 npm 和 Node 用的是自己的信任库，所以安装会以 `SELF_SIGNED_CERT_IN_CHAIN` 或 `UNABLE_TO_GET_ISSUER_CERT_LOCALLY` 失败。办法是让 npm 信任 Zscaler 根证书，绝不要关掉校验（永远别用 `strict-ssl=false`）。
+
+**1. 导出 Zscaler 根证书**（PEM 格式）。Windows 上打开 `certlm.msc` → 受信任的根证书颁发机构 → 证书 → 找到 `Zscaler Root CA` → 右键 → 所有任务 → 导出 → 选** Base-64 编码的 X.509 (.CER)**。导出的文件就是 PEM 文本（开头是 `-----BEGIN CERTIFICATE-----`），保存为 `C:\ZscalerCerts\ZscalerRootCertificate-2048-SHA256.pem`，文件夹不存在就先建一个。如果 IT 本来就公开发布这张证书，直接问他们要 PEM 格式的，不用自己导。
+
+**2. 让 npm 信任它**（PowerShell）：
+
+```powershell
+npm config set cafile "C:\ZscalerCerts\ZscalerRootCertificate-2048-SHA256.pem"
+```
+
+**3. 放行 open-memex 的安装脚本。**npm 11.16 引入了安装脚本审批，npm 12 默认拦截未批准的依赖安装脚本；全局安装没有 `package.json` 可写这条批准，所以批准存在用户配置里。open-memex 自带一个 `postinstall` 步骤，会打印一行 `open-memex init` 的提示：
+
+```powershell
+npm config set allow-scripts=open-memex --location=user
+```
+
+**4. 安装：**
+
+```powershell
+npm install -g open-memex
+```
+
+还有两处容易踩坑：
+
+- **导出格式错了。**文件打开是二进制而不是以 `-----BEGIN CERTIFICATE-----` 开头的文本，说明导出的是 DER 不是 Base-64——重新导出，或用命令转换：`openssl x509 -inform der -in zscaler-root.cer -out zscaler-root.pem`。如果只导了根证书安装还是报证书错误，可能是你们的环境还有中间证书：把中间证书追加到同一个 PEM 文件里，一个证书一个 `BEGIN/END CERTIFICATE` 块——Node 22 对证书链校验很严，光有根证书不一定够。
+- **`cafile` 会替换掉 npm 默认的 CA 列表**，只认你给的这个文件。这台机器的流量都走 Zscaler，所以没问题——但如果以后这台机器脱离公司网络使用，npm 开始对公共包报错，就是这个原因，删掉这条设置即可（`npm config delete cafile`），或者改用叠加式的 `NODE_EXTRA_CA_CERTS`，它是在 Node 内置列表上追加 Zscaler 证书，而不是替换。
+
 ### 从源码安装（给贡献者）
 
 ```sh

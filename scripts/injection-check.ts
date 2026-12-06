@@ -1,4 +1,5 @@
-// Regression check for issue #92 (D98) — session-start injection.
+// Regression check for issue #92 (D98) — session-start injection — and
+// issue #99 (D100) — the compiled outline must carry real topics.
 // Runs against a fresh scratch home it creates itself; never touches real
 // data. Usage: node --experimental-strip-types scripts/injection-check.ts
 // (repo root; no OPEN_MEMEX_HOME needed — the script sets its own.)
@@ -38,12 +39,29 @@ function add(content: string, type: string): void {
     throw new Error(`seed failed for ${JSON.stringify(content)}: ${e.stderr?.toString().trim() ?? String(err)}`);
   }
 }
-/** Run a CLI verb, tolerating a non-zero exit (doctor FAILs by design). */
-function runCli(...args: string[]): string {
+/** Run a CLI verb in a given cwd, tolerating a non-zero exit (doctor FAILs by design). */
+function runCliCwd(cwd: string, ...args: string[]): string {
   try {
-    return execSync(`${CLI} ${args.join(" ")}`, { env: CLI_ENV, encoding: "utf8" });
+    return execSync(`${CLI} ${args.join(" ")}`, { env: CLI_ENV, cwd, encoding: "utf8" });
   } catch (err) {
     return (err as { stdout?: string }).stdout ?? "";
+  }
+}
+/** `runCliCwd` in the repo root (the personal-scope seeds live there). */
+function runCli(...args: string[]): string {
+  return runCliCwd(REPO_ROOT, ...args);
+}
+/** Seed one project memory in the scratch project dir (cwd matters: the
+ *  project scope key derives from it). */
+function addProject(content: string, type: string, tag?: string): void {
+  try {
+    execSync(
+      `${CLI} add ${JSON.stringify(content)} --scope project --type ${type}${tag ? ` --tag ${tag}` : ""}`,
+      { env: CLI_ENV, cwd: PROJECT, stdio: "pipe" },
+    );
+  } catch (err) {
+    const e = err as { stderr?: Buffer };
+    throw new Error(`project seed failed for ${JSON.stringify(content)}: ${e.stderr?.toString().trim() ?? String(err)}`);
   }
 }
 
@@ -133,6 +151,20 @@ check("block built", built !== null);
 check("oldest preference is in the block", built?.block.includes(pref) ?? false);
 check("disclosure names the 1 hidden memory", built?.block.includes("1 more personal memory not shown") ?? false);
 check("profile count is 5 (cap)", built?.profileCount === 5, `profileCount=${built?.profileCount}`);
+
+// D100 (issue #99): the outline must carry a real topic, not just the
+// disclosure line. Two project memories share one ticket tag (count 2,
+// discriminative); a third is unrelated and stays outside every topic.
+addProject("QA audit.log is readable", "fact", "SHRTEC-14741");
+addProject("NYL daily SSO report", "fact", "SHRTEC-14741");
+addProject("Unrelated deploy note", "fact");
+runCliCwd(PROJECT, "graph", "build");
+const builtWithOutline = buildContextBlock(state.scope, state.cfg);
+check("block contains the Project memory map section", builtWithOutline?.block.includes("Project memory map") ?? false);
+check("outline carries the ticket topic (D100)", builtWithOutline?.block.includes("SHRTEC-14741") ?? false);
+check("outline discloses the unrelated memory as outside every topic",
+  builtWithOutline?.block.includes("1 memory not in any topic") ?? false,
+  builtWithOutline?.block.split("\n").filter((l) => l.includes("memory map") || l.includes("SHRTEC") || l.includes("not in any topic")).join(" | ") ?? "no block");
 
 console.log(fails === 0 ? "ALL PASS" : `${fails} FAILURES`);
 process.exit(fails === 0 ? 0 : 1);

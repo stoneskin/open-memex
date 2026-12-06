@@ -7,7 +7,11 @@ Stone's correction that the working set persists per project, not per task.
 Awaiting Stone's review. Spec-first per V2-DESIGN §18 (6): the promotion/demotion
 policy is decided here; the build follows. This spec changes no code and no
 protocol field. When built, it gets a `D<n>` decision entry in
-`docs/design/decisions.md` and the §18 (6) status line moves in the same PR.*
+`docs/design/decisions.md` and the §18 (6) status line moves in the same PR.
+
+*Update 2026-12-06: §11 added (short-term vs long-term durability axis,
+Stone: only long-term memory has value — it becomes Knowledge); D99 records
+the decision. Still awaiting Stone's review.*
 
 > Source: V2-DESIGN §18 "Three-tier memory zones" (Stone 2026-10-18, from
 > Westenberg "I Deleted My Second Brain" + his own reflection). The hard part
@@ -311,6 +315,13 @@ the resident layer confirming no junk was promoted.
   staging needs a real query (the first user message, open files); the
   retrieval machinery already exists, so the upgrade path is adding query
   terms, not building a new system.*
+- **Q8 — Promotion bar for long-term (Knowledge) status.** Reuse evidence
+  (the §5 numbers: `useful ≥ 2`, or `reuse_rate ≥ 0.5` with
+  `retrieved_count ≥ 5`) or the verified bar (generalises + verified +
+  meant to be shared, per Stone 2026-12-02)? *Recommendation: the verified
+  bar decides Knowledge status; reuse evidence decides residence (§5) and
+  candidacy for the consolidation pass. The pass proposes automatically;
+  confirmation is human (or D78-style batch confirm).*
 
 ## 10. Acceptance (Given / When / Then)
 
@@ -353,6 +364,101 @@ the resident layer confirming no junk was promoted.
 - **No silent loss.** Given a rotted Warm memory / When the policy runs /
   Then it appears in the review queue; no file is deleted or archived
   without a human (or batch) decision.
+- **Short-term entry.** Given a new capture of any class / When it is
+  stored / Then it lands short-term (inbox) in Warm; it is searchable, but
+  it feeds no doc/KB promotion and is never presented as a durable fact.
+- **Promotion.** Given a short-term memory clearing the Q8 bar / When the
+  consolidation pass runs / Then it is proposed for long-term status, and
+  becomes long-term only on human (or batch) confirmation; a memory
+  clearing only the reuse numbers stays short-term.
+- **Sticky durability.** Given a long-term memory with no `useful` in the
+  decay window / When the policy runs / Then it may decay Warm → Cold on
+  residence but stays long-term; it is still searchable and still a
+  doc/KB candidate.
+- **No double-counting.** Given a memory re-extracted or re-consolidated /
+  When the pass evaluates it / Then the re-extraction counts as no new
+  evidence toward promotion.
+
+## 11. Short-term vs long-term memory (durability axis)
+
+Stone 2026-12-06: only long-term memory has value — it becomes Knowledge.
+Short-term memory is the inbox: it exists to be processed, not to be kept.
+This section adds a second axis to the zones. It changes no rule above;
+it names what the rules above move *toward*.
+
+### 11.1 Definitions
+
+- **Short-term memory** — the inbox plus the working-state note. Newly
+  captured items land here: uncurated, unproven, possibly session-specific.
+  The working-state note (§3.6, D89) is the session-scoped end of this
+  axis: scratch with a 7-day TTL, never retrieved, never promoted. A
+  short-term memory is searchable (nothing is lost by landing here) but it
+  is not standing knowledge: it never feeds the memory → document →
+  knowledge-base pipeline (§18), and it is never presented as a durable
+  fact.
+- **Long-term memory (Knowledge)** — the curated store. A memory earns
+  this status on the consolidation pass (§11.4) by clearing the bar in
+  §11.2. Long-term is the only layer with lasting value: it is what can
+  promote onward to documents and the knowledge base, and what the agent
+  may treat as a standing fact about the user or the project.
+
+### 11.2 Two axes, not one
+
+Residence (Hot / Warm / Cold, §1–§5) governs where a memory lives in
+the context budget. Durability (short-term → long-term) governs whether
+it counts as knowledge. They are orthogonal:
+
+- Entry is short-term **and** Warm. A new capture is uncurated (short)
+  and not resident (Warm) — the two axes agree at entry and diverge after.
+- Hot residence does **not** require long-term status. Residence is earned
+  by reuse evidence (§5); a memory useful twice for the current work
+  belongs in Hot even before anyone has verified it as knowledge.
+- Long-term status is **sticky**; residence is not. A long-term memory
+  that goes unused decays Warm → Cold on residence (§5) but stays
+  long-term: Cold knowledge is still knowledge, still searchable, still
+  promotable to docs. Durability is lost only by lifecycle events
+  (superseded / deprecated / retracted), never by disuse.
+- A short-term memory can be staged into the working set (§5): staging is
+  task relevance, not a promotion, and a staged short-term memory accrues
+  D77 evidence toward residence like any other.
+
+### 11.3 Store time: triage routes, nothing promotes silently
+
+At write time the auto-capture triage (§5 Q3 of
+`docs/design/auto-capture.md`, three classes) routes the capture:
+clearly valuable → long-term candidate lane; clearly noise → dropped;
+ambiguous → asked. Triage routes; it does not promote. Nothing enters
+long-term at write time — not even an explicit human save, because the
+second half of the curation bar (`docs/writing-for-memory.md` §6:
+retrieval must earn its keep) cannot be judged at the moment of capture.
+The only immediate promotion is an explicit human pin/approve, which is
+a human decision, not an automatic one.
+
+### 11.4 Cleanup time: the consolidation pass proposes, a human confirms
+
+On a periodic pass (the "Dreaming" step in the meow §18 note) the
+consolidation proposes promotions from short-term to long-term. The
+promotion bar is open question Q8: the candidate readings are reuse
+evidence (the §5 Hot-promotion numbers) and the verified bar
+(generalises + verified + meant to be shared, per Stone 2026-12-02).
+Recommendation: the verified bar decides Knowledge status; reuse evidence
+decides residence (§5) and candidacy for the pass. The pass is automatic
+in proposing; confirmation is human (or a D78-style batch confirm).
+Nothing auto-deletes — demotion and the delete queue follow §5, and a
+re-extracted / re-consolidated memory never counts as new independent
+evidence (the Recall Feedback Loop guard).
+
+### 11.5 What long-term unlocks
+
+- Feeds the memory → document → knowledge-base pipeline (§18): only
+  long-term memories are promotion candidates, and a promoted document
+  links back to its source memories.
+- Standing knowledge: the resident layer (§6) may hold short-term items
+  by reuse, but the durable facts — the things the agent may quote as
+  standing — come from the long-term layer.
+- The curation bar (`docs/writing-for-memory.md` §6) is the admission
+  test for this axis: recorded from a real session, and retrieval earns
+  its keep.
 
 ---
 

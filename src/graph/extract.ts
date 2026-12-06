@@ -54,12 +54,35 @@ export interface GraphEdge {
  * is the weakest signal, two starts to connect, three or more together are
  * a strong one. Decision D91 keeps this fixed — an agent reading a graph
  * hit gets the same meaning on every install.
+ *
+ * D100 adds one exception, applied at the call site (not here): a single
+ * shared tag whose total count is at most DISCRIMINATIVE_TAG_MAX_MEMORIES
+ * promotes to medium — a tag on two or three memories is a narrow link
+ * (typically a ticket number), not shared vocabulary.
  */
 export function sharedTagConfidence(sharedCount: number): Confidence {
   if (sharedCount >= 3) return "high";
   if (sharedCount === 2) return "medium";
   return "low";
 }
+
+/**
+ * Tags that record provenance, not subject matter. `keyword` is how a
+ * memory was captured (its `source` already says so) — it must not link
+ * memories or name topics (D100: it used to join unrelated keyword
+ * captures with low edges, noise in `neighbours`).
+ */
+export const NON_TOPIC_TAGS = new Set(["keyword"]);
+
+/**
+ * A tag carried by at most this many active memories is discriminative:
+ * one shared instance of it joins a topic (D100). The ordinary shape is
+ * a ticket tag on a pair — or a pair plus one more memory. A tag on more
+ * memories is shared vocabulary and stays on the plain ladder. The
+ * universal-tag collapse guard is unchanged: a tag on many memories still
+ * yields only low edges, and the per-node cap is untouched.
+ */
+export const DISCRIMINATIVE_TAG_MAX_MEMORIES = 3;
 
 /**
  * Crockford-base32 alphabet ULID (0-9, A-Z minus I, L, O, U) delimited by
@@ -194,6 +217,13 @@ export function extractEdges(nodes: GraphNode[]): GraphEdge[] {
     const tagSets = new Map<string, Set<string>>();
     for (const n of active) tagSets.set(n.id, new Set(n.tags));
 
+    // Tag document frequency over active memories — the rarity signal for
+    // D100 (a tag on few memories is a narrow link, not vocabulary).
+    const tagCounts = new Map<string, number>();
+    for (const n of active) {
+      for (const t of tagSets.get(n.id)!) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
+    }
+
     const candidates = new Map<string, Array<{ to: string; shared: string[] }>>();
     const pairShared = new Map<string, string[]>();
     const listFor = (id: string): Array<{ to: string; shared: string[] }> => {
@@ -212,7 +242,9 @@ export function extractEdges(nodes: GraphNode[]): GraphEdge[] {
         const b = active[j]!;
         const bSet = tagSets.get(b.id)!;
         const shared: string[] = [];
-        for (const t of aSet) if (bSet.has(t)) shared.push(t);
+        // Provenance tags are not subject matter: `keyword` records how a
+        // memory was captured, it must not link memories (D100).
+        for (const t of aSet) if (!NON_TOPIC_TAGS.has(t) && bSet.has(t)) shared.push(t);
         if (shared.length === 0) continue;
         shared.sort();
         pairShared.set(pairKey(a.id, b.id), shared);
@@ -229,13 +261,23 @@ export function extractEdges(nodes: GraphNode[]): GraphEdge[] {
         // Canonical direction + skip self-order duplicates: emit each
         // unordered pair exactly once, from the smaller id's own list.
         if (id >= c.to) continue;
+        const shared = pairShared.get(pairKey(id, c.to))!;
+        // D100: a single shared tag promotes to medium when it is
+        // discriminative — carried by at most DISCRIMINATIVE_TAG_MAX_MEMORIES
+        // active memories (a ticket tag on a pair, or a pair plus one more).
+        // A tag on more memories is shared vocabulary: the plain ladder.
+        const confidence =
+          shared.length === 1 &&
+          (tagCounts.get(shared[0]!) ?? 0) <= DISCRIMINATIVE_TAG_MAX_MEMORIES
+            ? "medium"
+            : sharedTagConfidence(shared.length);
         dedupInsert(raw, {
           from: id,
           to: c.to,
           type: "relates-to",
           provenance: "INFERRED",
-          confidence: sharedTagConfidence(pairShared.get(pairKey(id, c.to))!.length),
-          via: `shared-tag:${pairShared.get(pairKey(id, c.to))!.join(",")}`,
+          confidence,
+          via: `shared-tag:${shared.join(",")}`,
         });
       }
     }

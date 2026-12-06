@@ -5,17 +5,20 @@
  * Injection-cost discipline (2026-10-19): "important but not every turn"
  * stays on-demand, so this renderer exposes a line cap (D91: default 10)
  * and nothing more. Topics are components of active memories joined ONLY
- * by medium/high INFERRED shared-tag edges — a low-confidence edge (one
- * shared tag) never contributes to a topic. That is the guard against the
- * universal-tag collapse: one common tag across the whole store produces
- * only low band edges, so the store cannot silently fuse into a single
- * "topic" that says nothing. Body-mention / supersedes / derived-from
- * edges are EXTRACTED evidence for queries and lint, not topic glue —
- * two memories can point at each other in prose without belonging to
- * the same cluster.
+ * by medium/high INFERRED shared-tag edges — a low-confidence edge never
+ * contributes to a topic. D100: a single shared tag joins when it is
+ * discriminative (carried by at most DISCRIMINATIVE_TAG_MAX_MEMORIES
+ * active memories); the plain ladder still applies to tags on more
+ * memories. That keeps the guard against the universal-tag collapse: one
+ * common tag across the whole store produces only low band edges, so the
+ * store cannot silently fuse into a single "topic" that says nothing.
+ * Body-mention / supersedes / derived-from edges are EXTRACTED evidence
+ * for queries and lint, not topic glue — two memories can point at each
+ * other in prose without belonging to the same cluster.
  */
 
 import type { GraphEdge, GraphNode } from "./extract.ts";
+import { NON_TOPIC_TAGS } from "./extract.ts";
 
 export interface OutlineTopic {
   /** The most representative shared tag inside the topic. */
@@ -114,10 +117,12 @@ export function renderOutline(
     // Topic name: the tag with the most occurrences among members
     // (counted per member), ties broken lexicographically. A universal
     // tag can win here when a topic is real anyway — that is fine; what
-    // it can never do by itself is CREATE the component (only medium+ 
-    // edges join).
+    // it can never do by itself is CREATE the component (only medium+
+    // edges join). Provenance tags never name a topic (D100).
     const counts = new Map<string, number>();
-    for (const m of members) for (const t of m.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
+    for (const m of members)
+      for (const t of m.tags)
+        if (!NON_TOPIC_TAGS.has(t)) counts.set(t, (counts.get(t) ?? 0) + 1);
     let name = "";
     let best = 0;
     for (const [t, c] of counts) {

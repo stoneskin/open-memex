@@ -1078,7 +1078,7 @@ without searching, and it never touches the Markdown source of truth. Structural
 edges only, no LLM: `supersedes` chains, `derived-from` propose copies,
 `[[wiki-link]]` body mentions (EXTRACTED) and bare-ULID mentions (INFERRED),
 and shared-tag co-membership at a fixed
-confidence ladder (1 tag → low, 2 → medium, ≥3 → high). Every edge is marked
+confidence ladder (1 tag → low, 2 → medium, ≥3 → high; D100: one tag carried by at most 3 memories counts as medium — a narrow link like a ticket number). Every edge is marked
 `EXTRACTED` (structural fact) or `INFERRED` (heuristic) with its receipt.
 
 The graph refreshes automatically on every memory write. A **compiled outline**

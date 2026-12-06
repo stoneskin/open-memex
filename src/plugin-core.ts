@@ -162,7 +162,9 @@ export function captureFromText(
       role: "knowledge",
       importance: "normal",
       status: "active",
-      tags: ["keyword"],
+      // D100: no `keyword` tag — the capture's provenance is its `source`,
+      // and a provenance tag must not link memories or name topics.
+      tags: [],
       source: "keyword",
       created_at: rfc,
       updated_at: rfc,

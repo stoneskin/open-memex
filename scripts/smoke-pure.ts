@@ -1214,11 +1214,15 @@ console.log("== D91 graph: extract / outline / queries / lint ==");
   }
 
   {
+    // D100: "deploy" is carried by four memories here, so it stays on the
+    // plain ladder (one shared tag → low) — the discriminative promotion
+    // applies only at counts of 2–3.
     const edges = extractEdges([
       node({ id: ID_A, body: `see [[${ID_B}]] for the checklist` }),
       node({ id: ID_B, tags: ["deploy", "ci"] }),
       node({ id: ID_C, tags: ["deploy", "ci"] }),
       node({ id: ID_D, tags: ["deploy"] }),
+      node({ id: ID_E, tags: ["deploy"] }),
     ]);
     ok("[[wiki-link]] mention is EXTRACTED/high relates-to",
       edges.some((e) => e.from === ID_A && e.to === ID_B && e.provenance === "EXTRACTED" && e.confidence === "high" && e.via === "wiki-link"));
@@ -1226,6 +1230,62 @@ console.log("== D91 graph: extract / outline / queries / lint ==");
       edges.some((e) => e.from === ID_B && e.to === ID_C && e.provenance === "INFERRED" && e.confidence === "medium" && e.via === "shared-tag:ci,deploy"));
     ok("one shared tag → INFERRED/low",
       edges.some((e) => ((e.from === ID_B && e.to === ID_D) || (e.from === ID_C && e.to === ID_D)) && e.provenance === "INFERRED" && e.confidence === "low"));
+  }
+
+  {
+    // D100 (issue #99): a single shared tag joins a topic when it is
+    // discriminative — carried by at most 3 active memories. The
+    // work-machine case was a ticket tag on exactly two memories
+    // (SHRTEC-14741) producing 0 topics.
+    const pair = [
+      node({ id: ID_A, tags: ["SHRTEC-14741"], body: "QA audit.log is readable", snippet: "QA audit.log is readable" }),
+      node({ id: ID_B, tags: ["SHRTEC-14741"], body: "NYL daily SSO report", snippet: "NYL daily SSO report" }),
+    ];
+    const pairEdges = extractEdges(pair);
+    ok("one shared tag on exactly 2 memories → INFERRED/medium (D100)",
+      pairEdges.some((e) => e.type === "relates-to" && e.provenance === "INFERRED" && e.confidence === "medium" && e.via === "shared-tag:SHRTEC-14741"),
+      JSON.stringify(pairEdges));
+    const pairOutline = renderOutline(pair, pairEdges, { maxLines: 10 });
+    ok("discriminative pair forms one topic named by the tag",
+      pairOutline.topics.length === 1 && pairOutline.topics[0]!.name === "SHRTEC-14741" && pairOutline.topics[0]!.size === 2 && pairOutline.outsideCount === 0,
+      JSON.stringify(pairOutline.lines));
+
+    // Three memories on one tag (count 3): every pair is medium, one
+    // topic of three — the ordinary ticket shape (pair plus one more).
+    const trio = [
+      node({ id: ID_A, tags: ["ticket-9"], body: "first note", snippet: "first note" }),
+      node({ id: ID_B, tags: ["ticket-9"], body: "second note", snippet: "second note" }),
+      node({ id: ID_C, tags: ["ticket-9"], body: "third note", snippet: "third note" }),
+    ];
+    const trioEdges = extractEdges(trio);
+    ok("one shared tag on 3 memories → every pair medium (D100)",
+      trioEdges.filter((e) => e.type === "relates-to").every((e) => e.confidence === "medium") &&
+        trioEdges.filter((e) => e.type === "relates-to").length === 3,
+      JSON.stringify(trioEdges));
+    const trioOutline = renderOutline(trio, trioEdges, { maxLines: 10 });
+    ok("trio forms one topic of three",
+      trioOutline.topics.length === 1 && trioOutline.topics[0]!.size === 3,
+      JSON.stringify(trioOutline.lines));
+
+    // The `keyword` tag is provenance, not subject matter: two memories
+    // sharing only it get no edge at all (D100).
+    const kwOnly = extractEdges([
+      node({ id: ID_A, tags: ["keyword"], body: "first capture" }),
+      node({ id: ID_B, tags: ["keyword"], body: "second capture" }),
+    ]);
+    ok("memories sharing only the keyword tag get no edge (D100)",
+      kwOnly.length === 0, JSON.stringify(kwOnly));
+
+    // And it never names a topic: a pair sharing a rare tag plus the
+    // legacy keyword tag is named by the rare tag.
+    const kwLegacy = [
+      node({ id: ID_A, tags: ["keyword", "alpha"], body: "alpha one", snippet: "alpha one" }),
+      node({ id: ID_B, tags: ["keyword", "alpha"], body: "alpha two", snippet: "alpha two" }),
+    ];
+    const kwLegacyOutline = renderOutline(kwLegacy, extractEdges(kwLegacy), { maxLines: 10 });
+    ok("topic is named by the rare tag, not keyword (D100)",
+      kwLegacyOutline.topics.length === 1 && kwLegacyOutline.topics[0]!.name === "alpha",
+      JSON.stringify(kwLegacyOutline.lines));
   }
 
   {

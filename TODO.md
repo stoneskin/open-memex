@@ -1,0 +1,63 @@
+# TODO
+
+Action list for open-memex. Remainder of issue #98 (closed 2026-12-07; the done
+parts: the three build/drop calls in PR #102, status-line fixes in PR #101).
+The design record stays in `docs/V2-DESIGN.md` §18 and
+`docs/design/decisions.md` — this file is only what is left to do or decide.
+Check items off when done; the record of finished work belongs in the design
+docs, not here.
+
+## Build
+
+- [ ] D37/D39 — add `canonical_ref` frontmatter field (RAW-RAG also needs it as
+  a raw-evidence anchor).
+- [ ] D61 — auto-draft (deferred until memory visibility shipped; D68/D70
+  visibility has shipped).
+- [ ] D77 — run the MemoryAgentBench second external data point.
+- [ ] D78/D95 — threshold learning pass over `curation_feedback` (data only
+  today; the SIM §18 note has a candidate schema; D77 useful counts not
+  consumed yet).
+- [ ] D88/D91/D97 — LLM-half remainder: candidate generation
+  (`graph semantic`), `semantic` column on `graph_edges` + `refreshGraph`
+  preservation rule, review-accept/decline of staged verdicts; wiki pages
+  deferred to v1.1.
+- [ ] D92 — auto zombie demote/eviction.
+- [ ] Zones + auto-capture — specs drafted 2026-11-26
+  (`docs/design/three-tier-zones.md`, `docs/design/auto-capture.md`),
+  thinktank-reviewed, awaiting Stone's review before building; zones Q8
+  promotion bar still undecided.
+- [ ] Retrieval-eval fixture — project-scope tier.
+- [ ] Cross-agent study.
+- [ ] Injection-cost discipline (on-demand loading).
+- [ ] Read-less compression.
+- [ ] Knowledge upkeep — staleness signals to review queue, conflict inbox.
+
+## Decide (needs Stone's call)
+
+- [ ] D70 — HTML i18n + size cap for very large stores.
+- [ ] D7 — RRF / general hybrid needs its own gate (embeddings as
+  retriever/default already judged FAIL, not to do).
+- [ ] `memory_recall` — 13th-tool call: needs one design justification (the
+  meow §18 note adds `session_search` as justification).
+
+## Confirm & archive (no code, just confirm)
+
+- [ ] D73 — three deliberately-NOT-done items (fuzzy-matching upgrade,
+  auto-merge of agent gloss, transcript store).
+- [ ] D79 — superseded by D80.
+- [ ] D24 — superseded by D26.
+
+## Later / needs people (not code now)
+
+- [ ] Phase 0 — corporate-Copilot validation, no recorded artifact.
+- [ ] Phase 2B — 1–2 colleague pilot, no completion evidence (needs people,
+  not code).
+- [ ] Phase 2C — native plugins are candidates, not committed.
+- [ ] Phase 3 — org layer. Phase 4 — signal-gated, not started.
+- [ ] Phase 5 candidates — sequencing and scope TBD (per-client trust levels,
+  cold-start Markdown import, doctor mis-registration check, schema-first
+  query, token-budgeted MCP results, hybrid retrieval/RRF, NL-to-query lint,
+  evidence-carrying links, cost-accounted evals; RAW-RAG four; Tantivy five;
+  meow nine; SIM five).
+- [ ] Competitive-landscape numbers — September 2026 snapshot, stale;
+  re-check before quoting publicly.

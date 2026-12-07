@@ -5,7 +5,7 @@
   *Status (2026-11-02): 已实现 — `src/store/sync.ts:124` `syncScope()`.*
 - **D2** — Instruction/data separation via `role` gate (iron rule 1). *Rationale: the #1 failure mode
   of memory systems is history being mistaken for current rules.*
-  *Status (2026-11-02): 部分实现 — 铁律 1 的三元门（`role` + `instruction_state: approved` + `trust_level`）无代码执行：`instruction_state` / `trust_level` 字段在 `src/` 中不存在.*
+  *Status (2026-12-06): 已废弃（#98，Stone 定）— 三元门（`role` + `instruction_state: approved` + `trust_level`）不建：`trust_level` 无定义（无分级、无定级人、无界面），10 周零代码零事故；`role` 分离（D11）已建且默认 `knowledge`，只有人显式动作能造 `role: instruction` 记忆，人审即门。残口已记：经显式 git pull 带进的 `role: instruction` 记忆会无检查进注入块；真要防，minimal 做法是一行注入排除，另立 D 条，不发明 trust 体系.*
 - **D3** — `personal` scope never syncs. *Rationale: the trust anchor of the whole project.*
   *Status (2026-11-02): 已实现 — `docs/SCOPES.md:11,15`（"`personal` never leaves the machine. No sync, no upload, no exceptions."）.*
 - **D4** — MCP is an interface, not the product identity. *Rationale: transports evolve; the protocol
@@ -27,13 +27,13 @@
   *Status (2026-12-06): 部分实现 — 三项里两项已落地为配置：in-repo 目录名（`memoryDir`）、embeddings 模型（`embeddingModel`，D96）。只剩 CJK tokenizer 选择未配置——`src/` 里没有 tokenizer 配置键，CJK 走 FTS5 `unicode61` + 子串匹配（`src/retrieve/cjk.ts`），"默认 bigram"不是一个可选项。*
 - **D9** — The LAN reference server lives at `examples/remote-server/`. *Rationale: maintainer decision
   2026-09-26; "lan" is noise for OSS users, "remote-server" names what it proves (RemoteProvider).*
-  *Status (2026-11-02): 未实现 — LAN 参考服务器未写.*
+  *Status (2026-12-06): 已废弃（#98，Stone 定）— LAN 参考服务器不写：`examples/` 不存在，`src/providers/` 只有 `git.ts`，连要证明的 RemoteProvider 都没有；与 local-first 立场冲突（D3）；§18 已写 likely dropped。多机共享如以后真要，走企业版 Team server 那条线，另起设计.*
 - **D10** — Project renamed to **OpenMemex** (npm `open-memex`, repo `stoneskin/open-memex`).
   *Rationale: `my-o-memory` was opencode-specific; the Memory Protocol positioning needs a broader name.
   Fresh repo with no company-account commit history (see migration checklist 2026-09-26); old repo
   archived with a pointer. Trademark check on "Memex"/"OpenMemex" required before public launch
   (flagged in round-4 review).*
-  *Status (2026-11-02): 部分实现 — 商标检查条款无证据：全仓唯一提及是 `docs/design/decisions.md:25` 本身（"required before public launch"），但产品已公开发布（0.1.0，0.7.2 进 MCP Registry），未见检查完成记录.*
+  *Status (2026-12-06): 已实现（#98，Stone 定）— 商标检查已补做（2026-12-06 网查）：无 "OPENMEMEX" 注册记录；"MEMEX" 仅一个 LIVE 商标（东莞织带公司，手机挂带/眼镜挂绳，009 类，2025-04-15 注册），与记忆软件无关；软件类 MEMEX（Memex Inc.，87100500）已于 2025-03-14 DEAD。局限：网查镜像站结果，非 USPTO TESS 直查、非正式清查意见；1987 年 MEMEX 申请（计算机存储检索服务）本次摘录未确认状态；另有同名开源项目 OpenMemex（austinvhuang/openmemex），重名不影响商标结论.*
 - **D13** — Rename cascade (implements D10 in this doc, 2026-09-26): npm package `open-memex`,
   CLI `open-memex` (e.g. `open-memex pull`), config dir `~/.open-memex/`, in-repo dir default
   `.open-memex/` (**amends D8's** `.my-o-memory/` default). MCP tool name `memory_search` unchanged.
@@ -47,7 +47,7 @@
   (`role` + `instruction_state: approved` + `trust_level`) passes. *Rationale: content classification
   and behavior authorization are separate concerns — the risky action is entering instruction
   context, not the content's wording. Unanimous 5/5 in round-4 AI review, 2026-09-26.*
-  *Status (2026-11-02): 部分实现 — 条款级：分离已做，但 D11 的门条件（`instruction_state: approved` + `trust_level`）未实现——两字段不在 `src/` 中.*
+  *Status (2026-12-06): 已实现（分离部分）+ 门条件已废弃（#98，Stone 定）— `type`/`role` 分离已落地（`src/store/markdown.ts` + `src/store/v2migrate.ts`，默认 `knowledge`）；门条件（`instruction_state: approved` + `trust_level`）随 D2 的裁决不建，两字段永不引入.*
 - **D12** — Pull is explicit by default. Session start never pulls, never blocks on network, and
   shows a staleness indicator instead. `sync.autoPull` is configurable, default `false`; even with
   `autoPull: true`, a failed pull never blocks the session and every pull emits a receipt.

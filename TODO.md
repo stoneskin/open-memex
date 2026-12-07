@@ -64,5 +64,5 @@ recorded correctly, no edit needed:
   query, token-budgeted MCP results, hybrid retrieval/RRF, NL-to-query lint,
   evidence-carrying links, cost-accounted evals; RAW-RAG four; Tantivy five;
   meow nine; SIM five).
-- [ ] Competitive-landscape numbers — September 2026 snapshot, stale;
-  re-check before quoting publicly.
+- [x] Competitive-landscape numbers — September 2026 snapshot, stale;
+  re-check before quoting publicly. Refreshed to Dec 2026 in PR #104.

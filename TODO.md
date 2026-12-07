@@ -9,8 +9,8 @@ docs, not here.
 
 ## Build
 
-- [ ] D37/D39 — add `canonical_ref` frontmatter field (RAW-RAG also needs it as
-  a raw-evidence anchor).
+- [x] D37/D39 — add `canonical_ref` frontmatter field (RAW-RAG also needs it as
+  a raw-evidence anchor). Done in PR #105 (0.13.0-alpha.2).
 - [ ] D61 — auto-draft (deferred until memory visibility shipped; D68/D70
   visibility has shipped).
 - [ ] D77 — run the MemoryAgentBench second external data point.

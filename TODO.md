@@ -42,10 +42,15 @@ docs, not here.
 
 ## Confirm & archive (no code, just confirm)
 
-- [ ] D73 — three deliberately-NOT-done items (fuzzy-matching upgrade,
-  auto-merge of agent gloss, transcript store).
-- [ ] D79 — superseded by D80.
-- [ ] D24 — superseded by D26.
+Verified 2026-12-07 against `docs/design/decisions.md` — all three are already
+recorded correctly, no edit needed:
+
+- [x] D73 — three deliberately-NOT-done items (fuzzy-matching upgrade,
+  auto-merge of agent gloss, transcript store) — recorded in the D73 entry
+  body ("What is deliberately NOT done"); mechanism status 已实现.
+- [x] D79 — superseded by D80 — status already 已废弃 ("query-time 第二轮机制
+  已废弃，D80 的 index-time expansion 取代").
+- [x] D24 — superseded by D26 — status already 已废弃 ("被 D26 取代").
 
 ## Later / needs people (not code now)
 

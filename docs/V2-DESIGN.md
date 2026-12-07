@@ -545,18 +545,18 @@ Coding-agent memory is crowded; open-memex's wedge is **zero-cloud, zero-account
 zero-embedding-download**, with repo-native markdown as source of truth (maintainer
 requirement: personal data never touches third-party services). Benchmarks to track:
 
-*Note (2026-11-02): figures below are a Sep 2026 snapshot and already stale in places (e.g. Mem0 ~50k+★ then, ~68k★ by 2026-10-28) — re-verify before quoting publicly.*
+*Note (2026-12-07): figures below are a Dec 2026 snapshot — re-verify before quoting publicly (e.g. Mem0 ~50k+★ in Sep, ~70k★ now; Zep's Sep $12M seed figure had no supporting source — current records show ~$2.3M total raised).*
 
-| Product | Scale / backing (Sep 2026) | Shape | Gap vs open-memex |
+| Product | Scale / backing (Dec 2026) | Shape | Gap vs open-memex |
 |---|---|---|---|
-| Mem0 | ~50k+★, $24M Series A (YC) | universal memory SDK/API, vector+graph, cloud-first | cloud dependency; not repo-native for coding agents |
-| Letta (ex-MemGPT) | ~24k★, $10M seed | stateful agent platform, memory blocks | agent runtime, not a drop-in coding-agent memory |
-| Zep / Graphiti | ~20–30k★, $12M seed | temporal knowledge graph, enterprise | heavy infra; overkill as a coding vault |
-| Cognee | ~15–30k★, $7.5M seed | graph ECL pipelines | ingest-oriented, no coding-agent hooks |
-| Supermemory | ~15k★, $2.6M seed | consumer second-brain + SaaS API | cloud SaaS |
+| Mem0 | ~70k★, $24M Series A (YC) | universal memory SDK/API, vector+graph, cloud-first | cloud dependency; not repo-native for coding agents |
+| Letta (ex-MemGPT) | ~25.7k★, $10M seed | stateful agent platform, memory blocks | agent runtime, not a drop-in coding-agent memory |
+| Zep / Graphiti | ~33k★ (Graphiti), ~$2.3M total raised (YC W24) | temporal knowledge graph, enterprise | heavy infra; overkill as a coding vault |
+| Cognee | ~33.9k★, $7.5M seed | graph ECL pipelines | ingest-oriented, no coding-agent hooks |
+| Supermemory | ~32.1k★, $3M seed | consumer second-brain + SaaS API | cloud SaaS |
 | atlaso-labs/codex | Codex marketplace | long-term memory plugin for Codex (hooks + MCP + cloud-sync upsell) | **direct comparable** for a future Codex plugin; their cloud upsell vs our local-first |
 
-(Star counts / funding as of Sep 2026 — re-verify before quoting publicly.)
+(Star counts / funding as of Dec 2026 — re-verify before quoting publicly.)
 - **Phase 3 — Org layer.** Org memory repo · `examples/remote-server/` ·
   curator convention ✅ `docs/CURATOR.md` (2026-09-29, pulled forward) ·
   distill-to-AGENTS.md assist ✅ `open-memex distill-agents` (2026-09-29, pulled forward) ·

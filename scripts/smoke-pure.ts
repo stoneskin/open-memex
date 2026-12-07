@@ -150,6 +150,18 @@ ok("empty aliases array -> field omitted",
   !/^aliases:/m.test(serialize({ ...fm, aliases: [] }, "x")));
 ok("parse caps hand-edited aliases at 4",
   (normalizeFrontmatter({ id: "x", aliases: ["1", "2", "3", "4", "5"] } as never).aliases ?? []).length === 4);
+
+console.log("== canonical_ref (D37/D39) ==");
+{
+  const fmR: Frontmatter = { ...fm, id: ulid(), type: "reference", canonical_ref: "docs/design/pingpilot.md" };
+  const parsedR = parse(serialize(fmR, "PingPilot design summary"));
+  ok("canonical_ref survives round-trip",
+    parsedR?.fm.canonical_ref === "docs/design/pingpilot.md" && parsedR?.fm.type === "reference");
+  ok("no canonical_ref -> field omitted from file",
+    !/^canonical_ref:/m.test(serialize(fm, "x")));
+  ok("blank canonical_ref is dropped on parse",
+    normalizeFrontmatter({ id: "x", canonical_ref: "   " } as never).canonical_ref === undefined);
+}
 {
   // D61 review: the tool schema must never reject a sloppy alias list —
   // normalization decides, not validation (bad aliases are noise).

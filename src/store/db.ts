@@ -51,6 +51,9 @@ CREATE TABLE IF NOT EXISTS memories (
   expansions   TEXT NOT NULL DEFAULT '',
   alias        TEXT NOT NULL DEFAULT '',
   target       TEXT NOT NULL DEFAULT '',
+  -- D37/D39: pointer to the authoritative doc for a reference memory.
+  -- Plain text, never resolved: store + display only.
+  canonical_ref TEXT NOT NULL DEFAULT '',
   content      TEXT NOT NULL,
   cjk          TEXT NOT NULL DEFAULT '',
   content_hash TEXT NOT NULL DEFAULT '',
@@ -130,8 +133,10 @@ END;
 
 /** Current index schema version. Bump when TABLE_SCHEMA/FTS_SCHEMA change.
  *  10 = D91 added the `derived_from` column (graph layer reads the chain
- *  and derive edges from the index alone). */
-const SCHEMA_VERSION = 10;
+ *  and derive edges from the index alone).
+ *  11 = D37/D39 added the `canonical_ref` column (reference memories
+ *  point at the authoritative doc). */
+const SCHEMA_VERSION = 11;
 
 // D77-L2: reuse counters live in their own table, keyed by memory id. It is
 // created on every open (CREATE IF NOT EXISTS) and deliberately NOT part of

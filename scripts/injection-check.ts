@@ -166,5 +166,28 @@ check("outline discloses the unrelated memory as outside every topic",
   builtWithOutline?.block.includes("1 memory not in any topic") ?? false,
   builtWithOutline?.block.split("\n").filter((l) => l.includes("memory map") || l.includes("SHRTEC") || l.includes("not in any topic")).join(" | ") ?? "no block");
 
+// D37/D39: canonical_ref round-trips file -> index -> inventory line.
+// No write path exposes it yet, so the field is set by editing the file;
+// the CLI sync then indexes it and the inventory line shows the pointer.
+addProject("PingPilot design summary", "reference");
+const projScopeDir = fs.readdirSync(path.join(HOME, "memories")).find((d) => d.startsWith("project__"));
+const refFile = fs.readdirSync(path.join(HOME, "memories", projScopeDir!)).find((f) => {
+  const t = fs.readFileSync(path.join(HOME, "memories", projScopeDir!, f), "utf8");
+  return t.includes("PingPilot design summary");
+});
+const refId = refFile!.replace(/\.md$/, "");
+const refPath = path.join(HOME, "memories", projScopeDir!, refFile!);
+const refRaw = fs.readFileSync(refPath, "utf8");
+if (!/^type: reference$/m.test(refRaw)) throw new Error("seeded reference memory has no `type: reference` line to attach canonical_ref to");
+fs.writeFileSync(refPath, refRaw.replace(/^type: reference$/m, "type: reference\ncanonical_ref: docs/design/pingpilot.md"));
+const listOut = runCliCwd(PROJECT, "list");
+check("inventory line shows the canonical_ref pointer",
+  listOut.includes("ref=docs/design/pingpilot.md"),
+  listOut.split("\n").find((l) => l.includes("PingPilot design")) ?? "no line");
+const refRow = db().prepare("SELECT canonical_ref FROM memories WHERE id = ?").get(refId) as { canonical_ref: string } | undefined;
+check("index row carries canonical_ref",
+  refRow?.canonical_ref === "docs/design/pingpilot.md",
+  `canonical_ref=${refRow?.canonical_ref}`);
+
 console.log(fails === 0 ? "ALL PASS" : `${fails} FAILURES`);
 process.exit(fails === 0 ? 0 : 1);

@@ -32,6 +32,9 @@ export interface InventoryRow {
   content: string;
   file_path: string;
   superseded_by?: string | null;
+  /** D37/D39: pointer to the authoritative doc (reference memories). Always a
+   *  string from the DB (column is NOT NULL DEFAULT ''); absent = ''. */
+  canonical_ref?: string;
 }
 
 export interface InventoryData {
@@ -52,7 +55,7 @@ export interface InventoryData {
 }
 
 const BASE_COLS = `id, scope_key, project_name, type, status, review_state,
-  source, created_at, updated_at, content, file_path`;
+  source, created_at, updated_at, content, file_path, canonical_ref`;
 
 /**
  * Load the inventory for the given scopes. `projectScopeKey` separates the
@@ -220,6 +223,8 @@ export function renderInventoryJson(data: InventoryData): string {
     created_at: new Date(r.created_at).toISOString(),
     updated_at: new Date(r.updated_at).toISOString(),
     content: r.content,
+    // D37/D39: present only when the memory points at a canonical doc.
+    ...(r.canonical_ref ? { canonical_ref: r.canonical_ref } : {}),
   });
   return (
     JSON.stringify(

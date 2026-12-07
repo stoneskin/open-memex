@@ -40,6 +40,12 @@ export interface SearchHit {
   source: string;
   created_at: number;
   /**
+   * D37/D39: pointer to the authoritative doc for a `reference` memory.
+   * Carried through from the index so the inventory line can show it;
+   * the search path never selects it (undefined there). Never resolved.
+   */
+  canonical_ref?: string;
+  /**
    * D79: present only when feedback weighting ran for this search. `promoted`
    * is how many places this hit moved up (0 = stayed put); a negative value
    * would mean it moved down, which the band sort never does.
@@ -67,6 +73,8 @@ interface RawRow {
   review_state: string;
   source?: string;
   created_at?: number;
+  /** D37/D39: canonical_ref — selected by list(), not by the FTS path. */
+  canonical_ref?: string;
 }
 
 function toHit(r: RawRow): SearchHit {
@@ -117,6 +125,8 @@ function toHit(r: RawRow): SearchHit {
     review_state: r.review_state ?? "draft",
     source: r.source ?? "",
     created_at: r.created_at ?? r.updated_at ?? 0,
+    // D37/D39: present on list() rows; undefined on search rows.
+    ...(r.canonical_ref ? { canonical_ref: r.canonical_ref } : {}),
   };
 }
 
@@ -199,7 +209,7 @@ function resolveVisible(
     const r = db()
       .prepare(
         `SELECT id, scope_key, project_name, type, tags, updated_at, status,
-                superseded_by, review_state, source, created_at, substr(content, 1, 240) AS snippet
+                superseded_by, review_state, source, created_at, canonical_ref, substr(content, 1, 240) AS snippet
          FROM memories WHERE id = ?`,
       )
       .get(id) as
@@ -454,7 +464,7 @@ export function list(
   const typeFilter = opts.type ? ` AND type = ?` : "";
   const sql = `
     SELECT id, scope_key, project_name, type, tags, updated_at, status,
-           superseded_by, review_state, source, created_at, substr(content, 1, 240) AS snippet
+           superseded_by, review_state, source, created_at, canonical_ref, substr(content, 1, 240) AS snippet
     FROM memories
     WHERE scope_key = ?${typeFilter}
     ORDER BY updated_at DESC
@@ -478,6 +488,7 @@ export function list(
     review_state: string;
     source: string;
     created_at: number;
+    canonical_ref: string;
     snippet: string;
   }>;
 

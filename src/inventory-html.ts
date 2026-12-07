@@ -46,6 +46,8 @@ function entryHtml(row: InventoryRow, now: number): string {
     }
   }
   if (row.status !== "active") meta.push(escapeHtml(`marked ${row.status}`));
+  // D37/D39: a reference memory visibly carries its pointer.
+  if (row.canonical_ref) meta.push(escapeHtml(`ref ${row.canonical_ref}`));
   return `    <article class="entry">
       <p class="body">${escapeHtml(row.content.trim())}</p>
       <p class="meta">${meta.join(" · ")} · <span class="id">id ${escapeHtml(row.id)}</span></p>

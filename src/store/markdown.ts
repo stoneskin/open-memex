@@ -71,6 +71,13 @@ export interface Frontmatter {
    */
   alias?: string;
   target?: string;
+  /**
+   * D37/D39: pointer to the authoritative doc for a `reference` memory —
+   * the memory holds the summary, the doc holds the truth. Optional
+   * string (a path or URL); files without it parse unchanged. Store +
+   * display only: nothing fetches, follows, or resolves it.
+   */
+  canonical_ref?: string;
   source: string;
   created_at: string; // RFC 3339, never bare epoch (§3)
   updated_at: string; // RFC 3339
@@ -264,6 +271,10 @@ export function normalizeFrontmatter(
       : {}),
     ...(typeof raw.target === "string" && raw.target.trim()
       ? { target: raw.target.trim() }
+      : {}),
+    // D37/D39: canonical_ref — single trimmed string, dropped when empty.
+    ...(typeof raw.canonical_ref === "string" && raw.canonical_ref.trim()
+      ? { canonical_ref: raw.canonical_ref.trim() }
       : {}),
     source: typeof raw.source === "string" ? raw.source : "",
     created_at: msToRfc3339(timeToMs(raw.created_at)),

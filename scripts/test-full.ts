@@ -460,8 +460,8 @@ ok("migrate personal→project runs", r.code === 0, (r.err || r.out).slice(0, 15
   const ver = (after.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
   const cols = (after.prepare("PRAGMA table_info(memories)").all() as { name: string }[]).map((c) => c.name);
   after.close();
-  ok("D87: stale store migrates to current schema (v10 since D91)", ver === 10, `user_version=${ver}`);
-  ok("D87: migrated table has alias/target/expansions/derived_from", ["alias", "target", "expansions", "derived_from"].every((c) => cols.includes(c)), cols.join(","));
+  ok("D87: stale store migrates to current schema (v11 since D37/D39)", ver === 11, `user_version=${ver}`);
+  ok("D87: migrated table has alias/target/expansions/derived_from/canonical_ref", ["alias", "target", "expansions", "derived_from", "canonical_ref"].every((c) => cols.includes(c)), cols.join(","));
 }
 
 // ---------- 10. capture / doctor / mcp --print-config / init ----------
@@ -936,7 +936,7 @@ ${body}
   {
     const D = createRequire(import.meta.url)("better-sqlite3");
     const conn = new D(dbPath);
-    conn.exec("PRAGMA user_version = 9"); // stale only vs the current v10 (D91)
+    conn.exec("PRAGMA user_version = 9"); // stale only vs the current v11 (D37/D39)
     conn.close();
     cliRetry(["list"], d77Proj); // opens db() -> rebuildIndexSchema -> syncScope
     const after = new D(dbPath, { readonly: true });
@@ -946,7 +946,7 @@ ${body}
       const usage = after
         .prepare("SELECT retrieved_count, useful_self, useful_team FROM memory_usage WHERE id = ?")
         .get(uId) as { retrieved_count: number; useful_self: number; useful_team: number } | undefined;
-      ok("forced schema rebuild happened (v9 -> v10)", ver === 10, `user_version=${ver}`);
+      ok("forced schema rebuild happened (v9 -> v11)", ver === 11, `user_version=${ver}`);
       ok("rebuild re-synced memories from Markdown", mem.n === 1, `memories=${mem.n}`);
       ok(
         "counters survive the schema rebuild (D77-L2)",

@@ -123,6 +123,8 @@ export interface InventoryHit {
   status: string;
   review_state?: string;
   scope_key: string;
+  /** D37/D39: pointer to the authoritative doc (reference memories). */
+  canonical_ref?: string;
 }
 
 /**
@@ -159,6 +161,9 @@ export function formatInventoryLine(
     if (state !== "published") parts.push(`[${state}]`);
   }
   if (hit.status !== "active") parts.push(`[${hit.status}]`);
+  // D37/D39: a reference memory visibly carries its pointer. Full value,
+  // never truncated (the display contract: nothing truncates silently).
+  if (hit.canonical_ref) parts.push(`ref=${hit.canonical_ref}`);
   const body = hit.snippet.replace(/\s+/g, " ").trim();
   return `${parts.join(" ")} — ${body}`;
 }

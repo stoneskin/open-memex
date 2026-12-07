@@ -307,7 +307,7 @@
   *Rationale: full chat logs are noisy, harder to review, and riskier for
   privacy; the value is remembering the right conclusion at the right scope,
   with enough context for the next human or AI session. Approved 2026-09-28.*
-  *Status (2026-11-02): 部分实现 — **缺口**：条目所说的 `reference` 记忆带 `canonical_ref` 字段——`Frontmatter`（`src/store/markdown.ts:44-80`）中**没有 `canonical_ref` 字段**，文档链接只能写在正文里.*
+  *Status (2026-12-07): 已实现（0.13.0-alpha.2）— `canonical_ref` 已落地：可选 string 字段进 `Frontmatter`（`src/store/markdown.ts`，空值丢弃）、`memories` 表（`src/store/db.ts`，SCHEMA_VERSION 10→11，旧库重建索引）、`upsertFromFile`（`src/store/sync.ts`）；`reference` 记忆的指针显示在 inventory 行（`ref=<值>`，另进 JSON/HTML inventory）。局限：只存 + 只显示——不取、不跟、不解析；也暂无写入口（无 CLI flag / tool 参数），须手改文件 frontmatter，同步后进索引.*
 - **D38** — OpenMemex supports a Markdown second-brain use case while keeping
   distillation as the default for implicit/model-suggested capture. If the user
   explicitly asks to save a long note, meeting summary, troubleshooting record,
@@ -333,7 +333,7 @@
   are tagged `auth`; without tags, cross-cutting retrieval ("everything about
   onboarding") would need a combinatorial type explosion. Type answers "how do I
   handle this?", tags answer "how do I find this?". Approved 2026-09-28.*
-  *Status (2026-11-02): 部分实现 — **缺口**：条目举例 "a `reference` resolves `canonical_ref`"——无 `canonical_ref` 字段（同 D37）.*
+  *Status (2026-12-07): 已实现（0.13.0-alpha.2）— `canonical_ref` 字段已建（同 D37）；但条目举例的 \"a `reference` resolves `canonical_ref`\" 中的 resolve 行为仍未实现：字段只存 + 只显示，不取、不跟、不解析，属下一步设计.*
 - **D40** — `open-memex export` excludes `visibility: private` memories by
   default; `--all` / `-a` includes everything, for a full personal migration to
   a new machine. *Rationale: the safe default protects privacy; the escape hatch

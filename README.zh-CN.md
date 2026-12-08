@@ -339,7 +339,7 @@ MCP 服务器暴露十三个工具；opencode 原生插件暴露其中七个核�
 
 所以 MCP 接入的编辑器永远是全套；opencode 插件主攻捕获与回想，工作流类的事走 CLI 或 MCP 接入的编辑器。
 
-**有用性靠复用来衡量，不靠存储量（D77）。** 每条记忆带本地计数器：`retrieved_count`——它真正被递交给助手的次数（搜索结果、清单、会话开始注入）；有用计数则拆成 `useful_self`（个人记忆、未评审的项目草稿）和 `useful_team`（approved/published 的项目记忆）。只有显式信号会抬升有用侧：`memory_useful`（人确认它帮上忙时）、评审中的人为 approve、或一次 supersede。被动曝光永远不算有用——记忆只是出现在结果里，还不能说明任何事。同侧的人用入口：`open-memex useful <id...>`。计数器只存在本地 SQLite 索引里（不进 Markdown 文件、不出这台机器）。复用报告挂在 `memory_status`（以及 `open-memex sync-status`）上：各作用域的 retrieved/useful 比率（self/team 分开显示）、复用最多的记忆，以及"僵尸"——被检索过却从未被确认有用、即衰减/清理候选项（D77-L3）。superseded/deprecated 的记忆仍作为复用历史出现，但带生命周期标记，不会被当成当前指引。
+**有用性靠复用来衡量，不靠存储量（D77）。** 每条记忆带本地计数器：`retrieved_count`——它真正被递交给助手的次数（搜索结果、清单——会话开始注入自 D101 起不再计数，见 zones §4：被注入的 Hot 记忆否则会自己造出让它留在 Hot 的 retrieved_count）；有用计数则拆成 `useful_self`（个人记忆、未评审的项目草稿）和 `useful_team`（approved/published 的项目记忆）。只有显式信号会抬升有用侧：`memory_useful`（人确认它帮上忙时）、评审中的人为 approve、或一次 supersede。被动曝光永远不算有用——记忆只是出现在结果里，还不能说明任何事。同侧的人用入口：`open-memex useful <id...>`。计数器只存在本地 SQLite 索引里（不进 Markdown 文件、不出这台机器）。复用报告挂在 `memory_status`（以及 `open-memex sync-status`）上：各作用域的 retrieved/useful 比率（self/team 分开显示）、复用最多的记忆，以及"僵尸"——被检索过却从未被确认有用、即衰减/清理候选项（D77-L3）。superseded/deprecated 的记忆仍作为复用历史出现，但带生命周期标记，不会被当成当前指引。
 
 ## 记忆类型
 
@@ -657,6 +657,10 @@ open-memex graph build  # 重建知识图谱（仅结构边；写入时自动刷
 open-memex graph lint   # 孤立节点、悬空边、近重复对（只报告，不自动处理）
 open-memex graph verdict --from <id> --to <id> --type supports|contradicts --span-from "..." --span-to "..." --relation "..." [--resolution unresolved|superseded-by] [--model-confidence <value>] [--json]  # 提交一条语义边裁决（先过 admissibility 检查；D97）
 open-memex graph verdicts  # 列出待人工审核的已暂存裁决
+open-memex zones [--query "..."]   # 三层 zones，只观察不干预（D101）：各作用域分布、有用间隔直方图、staging recall@5、评审队列、整合提案——算出来的，不是注入的；首轮注入不变
+open-memex zones pin <id...>       # 置顶：人定的 Hot 常驻，写进 frontmatter（重建后仍在）
+open-memex zones unpin <id...>     # 取消置顶：回到凭证据的常驻
+open-memex zones confirm <id...>   # 确认 short-term → long-term Knowledge（由人断言 verified bar）
 open-memex migrate --to-v2 [--dry-run]   # v1 数据 → v2（把 user 作用域改名为 personal）
 ```
 

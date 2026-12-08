@@ -541,7 +541,9 @@ MCP-connected editor.
 
 **Usefulness is measured by reuse, not storage (D77).** Every memory carries
 local counters: `retrieved_count` — how often it was actually handed to the
-agent (search results, lists, the session-start injection) — and useful
+agent (search results, lists — the session-start injection does NOT count
+since D101, zones §4: an injected Hot member would otherwise manufacture
+the retrieved_count that keeps it Hot) — and useful
 counts, split into `useful_self` (personal memories, unpublished project
 drafts) and `useful_team` (approved/published project memories). Only
 explicit signals raise the useful side: `memory_useful` when a person
@@ -1043,6 +1045,10 @@ open-memex graph build  # rebuild the knowledge graph (structural edges only; ru
 open-memex graph lint   # orphans, dangling edges, near-duplicate pairs (reports only)
 open-memex graph verdict --from <id> --to <id> --type supports|contradicts --span-from "..." --span-to "..." --relation "..." [--resolution unresolved|superseded-by] [--model-confidence <value>] [--json]  # stage one semantic-edge verdict (admissibility-checked; D97)
 open-memex graph verdicts  # list staged verdicts awaiting human review
+open-memex zones [--query "..."]   # three-tier zones, observation-only (D101): distribution per scope, useful-interval histogram, staging recall@5, review queue, consolidation proposals — computed, NOT injected; first-turn injection is unchanged
+open-memex zones pin <id...>       # pin: Hot resident by human intent, stored in frontmatter (survives rebuilds)
+open-memex zones unpin <id...>     # unpin: back to evidence-earned residence
+open-memex zones confirm <id...>   # confirm short-term → long-term Knowledge (verified bar asserted by a human)
 open-memex migrate --to-v2 [--dry-run]   # v1 data → v2 (renames user scope to personal)
 ```
 

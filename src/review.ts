@@ -106,8 +106,12 @@ function copyPersonalToProject(
   // propose lands in the outbox as a draft (submit moves it to proposed);
   // --local-approve is the solo-dev shortcut straight to approved.
   const targetState: ReviewState = opts.localApprove ? "approved" : "draft";
+  // D101: a pin is residence intent for the ORIGINAL memory in its own
+  // scope — it does not ride along to the propose-copy, which is a new
+  // memory that earns its own residence from evidence.
+  const { pinned: _pinned, ...srcRest } = srcFm;
   const fm: Frontmatter = {
-    ...srcFm,
+    ...srcRest,
     id: ulid(),
     scope: "project",
     scope_key: project.key,

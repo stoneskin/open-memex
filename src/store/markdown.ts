@@ -78,6 +78,15 @@ export interface Frontmatter {
    * display only: nothing fetches, follows, or resolves it.
    */
   canonical_ref?: string;
+  /**
+   * D101 (zones Q5 decided): human pin — durable intent that a memory
+   * belongs in Hot. The only zone-related frontmatter field: a pin must
+   * survive a rebuild, and index-only storage does not. Optional
+   * boolean; files without it parse as unpinned. Set only through
+   * `open-memex zones pin` (human-only); never by capture, curation,
+   * or propose (a propose-copy starts unpinned).
+   */
+  pinned?: boolean;
   source: string;
   created_at: string; // RFC 3339, never bare epoch (§3)
   updated_at: string; // RFC 3339
@@ -276,6 +285,8 @@ export function normalizeFrontmatter(
     ...(typeof raw.canonical_ref === "string" && raw.canonical_ref.trim()
       ? { canonical_ref: raw.canonical_ref.trim() }
       : {}),
+    // D101: pinned — strict boolean, only true is kept.
+    ...(raw.pinned === true ? { pinned: true as const } : {}),
     source: typeof raw.source === "string" ? raw.source : "",
     created_at: msToRfc3339(timeToMs(raw.created_at)),
     updated_at: msToRfc3339(timeToMs(raw.updated_at)),
@@ -327,10 +338,15 @@ export function serialize(fm: Frontmatter, body: string): string {
   // D61: an empty aliases list is noise in the file — drop the key entirely
   // rather than relying on the YAML dumper to skip an undefined value
   // (parse only sets the field when non-empty; keep both ends consistent).
+  // D101: same for a false pin — only `pinned: true` is ever written.
   let out: Frontmatter = fm;
   if (fm.aliases && fm.aliases.length === 0) {
     out = { ...fm };
     delete out.aliases;
+  }
+  if (out.pinned !== true) {
+    if (out === fm) out = { ...fm };
+    delete out.pinned;
   }
   const yml = yaml.dump(out, { lineWidth: -1, quotingType: '"' });
   return `---\n${yml}---\n\n${body.trimEnd()}\n`;

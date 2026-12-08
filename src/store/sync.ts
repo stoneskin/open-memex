@@ -15,8 +15,8 @@ import { projectRoot, paths } from "../paths.ts";
 import { loadConfig } from "../config.ts";
 
 const UPSERT_SQL = `
-  INSERT INTO memories (id, scope_key, scope, visibility, project_name, type, role, importance, status, tags, aliases, expansions, alias, target, canonical_ref, content, cjk, content_hash, superseded_by, derived_from, source, file_path, mtime_ms, created_at, updated_at, review_state)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  INSERT INTO memories (id, scope_key, scope, visibility, project_name, type, role, importance, status, tags, aliases, expansions, alias, target, canonical_ref, pinned, content, cjk, content_hash, superseded_by, derived_from, source, file_path, mtime_ms, created_at, updated_at, review_state)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
     scope_key    = excluded.scope_key,
     scope        = excluded.scope,
@@ -32,6 +32,7 @@ const UPSERT_SQL = `
     alias        = excluded.alias,
     target       = excluded.target,
     canonical_ref = excluded.canonical_ref,
+    pinned       = excluded.pinned,
     content      = excluded.content,
     cjk          = excluded.cjk,
     content_hash = excluded.content_hash,
@@ -101,6 +102,8 @@ function writeRow(mf: MemoryFile, mtimeMs: number): void {
     fm.target ?? "",
     // D37/D39: canonical_ref — plain text pointer, never resolved.
     fm.canonical_ref ?? "",
+    // D101: pinned — 1 when the human pinned it, else 0.
+    fm.pinned === true ? 1 : 0,
     body,
     cjkIndexText(body + "\n" + tags + "\n" + aliases + "\n" + expansions),
     contentHash(body),

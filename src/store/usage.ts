@@ -1,11 +1,20 @@
 /**
  * D77-L2: per-memory online reuse counters — `retrieved_count` (exposure:
- * returned by search / list / first-turn injection) and useful counts,
+ * returned by search / list) and useful counts,
  * split into `useful_self` (the author's own reuse — personal memories and
  * unpublished project drafts) and `useful_team` (reuse of reviewed project
  * knowledge). Derived: reuse_rate = (useful_self + useful_team) /
  * retrieved_count; "zombie memories" (retrieved, never useful) surface in
  * the D77-L3 report.
+ *
+ * D101 (zones §4 counting rule): first-turn injection does NOT count as
+ * exposure. It used to (D77-L2 as shipped) — every injected id was
+ * recorded — but injection then inflated the very counters the zone
+ * policy reads, certifying its own Hot membership. Only an explicit
+ * memory_search call, tool use, or human use counts as a retrieval
+ * (search/list pass record: true; the injection path records nothing).
+ * Counters recorded before D101 may still carry injection-era exposures;
+ * they are grandfathered, not rewritten.
  *
  * Counters live in SQLite, NOT in frontmatter (D77): they are volatile
  * local telemetry, the Markdown source of truth never rewrites itself with

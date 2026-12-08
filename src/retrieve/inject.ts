@@ -1,6 +1,5 @@
 import { list, countList, hitStateLabel } from "./search.ts";
 import { selectProfileItems } from "./profile-select.ts";
-import { recordRetrieved } from "../store/usage.ts";
 import { ensureGraph } from "../store/graph.ts";
 import type { Scope } from "../scope.ts";
 import { PERSONAL_SCOPE } from "../scope.ts";
@@ -47,26 +46,17 @@ export function buildContextBlock(scope: Scope, cfg: MyOMemoryConfig): ContextBl
     }
   }
 
-  // D77-L2: the injection is a retrieval surface — the memories it puts in
-  // front of the agent were "returned", so they count as exposure. It must
-  // NOT touch the useful counters: passive surfacing never refreshes
-  // usefulness (D77). The outline names representative memories too, so
-  // those ids join the same exposure pass — deduped, because
-  // recordRetrieved increments per occurrence and one injection must count
-  // one exposure (an outline snippet can also be a top-N hit).
-  // D98: exposure telemetry is also isolated — a failing counter write
-  // must not lose the block itself.
-  try {
-    recordRetrieved([
-      ...new Set([
-        ...project.map((m) => m.id),
-        ...user.map((m) => m.id),
-        ...outlineIds,
-      ]),
-    ]);
-  } catch (err) {
-    console.error("[open-memex] injection exposure recording failed (continuing):", err);
-  }
+  // D101 (zones §4 counting rule): first-turn injection does NOT count
+  // as a retrieval. The old D77-L2 code recorded every injected id via
+  // recordRetrieved — injection then inflated the very reuse counters
+  // the zone policy reads, certifying its own Hot membership (a Hot
+  // member injected every session would manufacture the retrieved_count
+  // that keeps it Hot). Only an explicit memory_search call, tool use,
+  // or human use counts as a retrieval; the outline names
+  // representative memories too, and those ids join nothing here either.
+  // (Historical counters may still carry injection-era exposures —
+  // recordRetrieved cannot tell them apart — so early zombie flags can
+  // include them; the counters are grandfathered, not rewritten.)
 
   const lines: string[] = ["[OPEN-MEMEX]"];
 

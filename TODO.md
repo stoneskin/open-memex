@@ -22,11 +22,15 @@ docs, not here.
   preservation rule, review-accept/decline of staged verdicts; wiki pages
   deferred to v1.1.
 - [ ] D92 — auto zombie demote/eviction.
-- [ ] Zones + auto-capture — specs drafted 2026-11-26
-  (`docs/design/three-tier-zones.md`, `docs/design/auto-capture.md`),
-  thinktank-reviewed, zones spec reviewed and Q1–Q8 all decided
-  2026-12-07 per the spec's recommendations; build unblocked
-  (observation-only v1 first).
+- [x] Zones — specs drafted 2026-11-26
+  (`docs/design/three-tier-zones.md`), thinktank-reviewed, zones spec
+  reviewed and Q1–Q8 all decided 2026-12-07 per the spec's
+  recommendations; v1 (observation-only) built 2026-12-07 (D101,
+  0.13.0-alpha.3): policy, scope-relative staging, counting-rule fix,
+  `zones` CLI + sync-status report, staging recall@5 1.000 on the fixture.
+- [ ] Auto-capture — spec drafted 2026-11-26
+  (`docs/design/auto-capture.md`), thinktank-reviewed, still awaiting
+  Stone's review before building.
 - [ ] Retrieval-eval fixture — project-scope tier.
 - [ ] Cross-agent study.
 - [ ] Injection-cost discipline (on-demand loading).

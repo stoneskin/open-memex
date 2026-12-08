@@ -166,6 +166,19 @@ check("outline discloses the unrelated memory as outside every topic",
   builtWithOutline?.block.includes("1 memory not in any topic") ?? false,
   builtWithOutline?.block.split("\n").filter((l) => l.includes("memory map") || l.includes("SHRTEC") || l.includes("not in any topic")).join(" | ") ?? "no block");
 
+// D101 (zones §4 counting rule): first-turn injection must NOT count as
+// exposure — only an explicit search/list/tool use does. All the
+// injectOnce/buildContextBlock calls above must have left zero rows.
+const usageBefore = (db().prepare("SELECT COUNT(*) AS n FROM memory_usage").get() as { n: number }).n;
+check("injection records no exposure (D101 counting rule)", usageBefore === 0, `memory_usage rows=${usageBefore}`);
+// Positive control: an explicit CLI search still counts.
+runCli("search", "Chinese");
+const prefRow = db().prepare(`SELECT id FROM memories WHERE content LIKE '%Respond to the user in Chinese%'`).get() as { id: string } | undefined;
+const prefUsage = prefRow
+  ? (db().prepare(`SELECT retrieved_count FROM memory_usage WHERE id = ?`).get(prefRow.id) as { retrieved_count: number } | undefined)
+  : undefined;
+check("explicit search still records exposure", (prefUsage?.retrieved_count ?? 0) >= 1, `retrieved_count=${prefUsage?.retrieved_count}`);
+
 // D37/D39: canonical_ref round-trips file -> index -> inventory line.
 // No write path exposes it yet, so the field is set by editing the file;
 // the CLI sync then indexes it and the inventory line shows the pointer.

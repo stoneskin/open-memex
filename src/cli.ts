@@ -15,6 +15,8 @@ import { DEFAULT_RERANK_MIN_COSINE } from "./retrieve/rerank.ts";
 import { recordUseful, getUsage, reuseRate, usefulCount, usefulKindFor, deleteUsage, loadReuseReport } from "./store/usage.ts";
 import { lastInjectionAttempt, formatInjectionAttempt } from "./store/injection.ts";
 import { formatReuseReport } from "./reuse-report.ts";
+import { loadZoneReportData, pinMemory, unpinMemory, confirmLongTerm } from "./zones/store.ts";
+import { formatZoneReport } from "./zones/report.ts";
 import { DEFAULT_EXPANSIONS_WEIGHT } from "./retrieve/weights.ts";
 import { formatInventoryLine, truncationNote } from "./retrieve/display.ts";
 import {
@@ -565,6 +567,36 @@ Flags:
 Examples:
   open-memex wstate
   open-memex wstate --clear`,
+
+  zones: `Three-tier memory zones (D101) — observation only (v1). Zones are
+derived state, computed from D77 counters + lifecycle on every read: Hot
+(earned residence, always in context), Warm (incubation, every new memory
+lands here), Cold (archive, searchable, never injected). The report shows
+the distribution per scope, the useful-interval histogram (decay-window
+calibration), the staged working set (computed, NOT injected), the review
+queue (rotted Warm memories — human disposes, nothing auto-deletes), and
+the consolidation proposals (short-term → long-term Knowledge).
+
+Pinning is the one human override: a pin makes a memory Hot immediately
+and survives rebuilds (frontmatter \`pinned: true\`). Confirming asserts
+the verified bar (generalises + verified + meant to be shared) and marks
+a memory long-term Knowledge; only active memories can be confirmed.
+
+Usage:
+  open-memex zones [--query "..."]   full observation report (default)
+  open-memex zones pin <id...>       pin — Hot immediately, survives rebuilds
+  open-memex zones unpin <id...>     unpin — back to evidence-earned residence
+  open-memex zones confirm <id...>   confirm the verified bar → long-term Knowledge
+
+Flags:
+  --query   stage the working set against this task text (BM25); without it
+            staging is scope-relative (D77 signal rank within the project)
+
+Examples:
+  open-memex zones
+  open-memex zones --query "deploy rollback"
+  open-memex zones pin 01ABC
+  open-memex zones confirm 01ABC 01DEF`,
 };
 
 function usage(exitCode = 1): never {
@@ -595,6 +627,7 @@ Usage:
   open-memex reindex
   open-memex audit [--scope project|personal|both]
   open-memex graph <build|neighbours <id>|path <a> <b>|lint|outline> [--depth N] [--json]
+  open-memex zones [--query "..."] | pin <id...> | unpin <id...> | confirm <id...>
   open-memex wstate [--clear]
   open-memex scopes
   open-memex migrate [--from <key>] [--to <key>]
@@ -1221,6 +1254,72 @@ async function main() {
           );
         }
       });
+      return;
+    }
+
+    usage();
+  }
+
+  // D101: three-tier memory zones — observation only (v1). The report is
+  // computed, never stored; pins and confirmations are the only writes,
+  // and both are explicit human acts.
+  if (cmd === "zones") {
+    const sub = rest[0] ?? "";
+    const flags = parseFlags(rest.slice(1));
+    const syncBoth = () => {
+      syncScope(project.key, "cli");
+      syncScope(PERSONAL_SCOPE.key, "cli");
+    };
+
+    if (sub === "" || sub === "report") {
+      const query = typeof flags.query === "string" && flags.query ? flags.query : undefined;
+      syncBoth();
+      const data = loadZoneReportData(
+        [
+          { scopeKey: project.key, label: "this project" },
+          { scopeKey: PERSONAL_SCOPE.key, label: "personal" },
+        ],
+        { query },
+      );
+      for (const line of formatZoneReport(data, { entryCap: Number.POSITIVE_INFINITY })) {
+        console.log(line);
+      }
+      return;
+    }
+
+    if (sub === "pin" || sub === "unpin") {
+      const ids = positionalArgs(rest.slice(1));
+      if (ids.length === 0) usage();
+      syncBoth();
+      let failed = 0;
+      for (const id of ids) {
+        try {
+          const r = sub === "pin" ? pinMemory(id) : unpinMemory(id);
+          console.log(`${sub} ${id} — ${r.detail}`);
+        } catch (e) {
+          console.error(`${sub} ${id} failed: ${(e as Error).message}`);
+          failed++;
+        }
+      }
+      if (failed > 0) process.exit(1);
+      return;
+    }
+
+    if (sub === "confirm") {
+      const ids = positionalArgs(rest.slice(1));
+      if (ids.length === 0) usage();
+      syncBoth();
+      // The verified bar (Q8 decided) is human judgment — the command
+      // prints the checklist it asserts, then records the decision.
+      console.log(
+        "confirming asserts the verified bar (Q8): generalises + verified + meant to be shared.",
+      );
+      let failed = 0;
+      for (const r of confirmLongTerm(ids)) {
+        console.log(`confirm ${r.id} — ${r.detail}`);
+        if (r.outcome === "refused") failed++;
+      }
+      if (failed > 0) process.exit(1);
       return;
     }
 
@@ -1935,6 +2034,17 @@ function positionalArgs(argv: string[], booleans: ReadonlySet<string> = new Set(
       );
       console.log("");
       for (const line of formatReuseReport(reuse, { entryCap: Number.POSITIVE_INFINITY })) {
+        console.log(line);
+      }
+      // D101: zones, observation-only — distribution, histogram, staged
+      // working set (computed, NOT injected), review queue, consolidation
+      // proposals. Detail lives in `open-memex zones`.
+      console.log("");
+      const zoneData = loadZoneReportData([
+        { scopeKey: project.key, label: "this project" },
+        { scopeKey: PERSONAL_SCOPE.key, label: "personal" },
+      ]);
+      for (const line of formatZoneReport(zoneData, { entryCap: Number.POSITIVE_INFINITY, stagedDetail: false })) {
         console.log(line);
       }
     } catch (e) {

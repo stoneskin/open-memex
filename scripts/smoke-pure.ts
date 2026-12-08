@@ -55,6 +55,18 @@ import { lintGraph } from "../src/graph/lint.ts";
 import { formatCurationAction, normalizeTitle, planCuration, splitCandidate, inferType, inferTags, formatBatchSummary } from "../src/curate.ts";
 import { rerankCrossLingual, DEFAULT_RERANK_MIN_COSINE } from "../src/retrieve/rerank.ts";
 import { selectProfileItems } from "../src/retrieve/profile-select.ts";
+import {
+  computeZone,
+  applyHotBudget,
+  usefulIntervalHistogram,
+  buildReviewQueue,
+  consolidationCandidates,
+  ZONE_PARAMS,
+  reuseRateFor,
+  estimateTokens,
+  type ZoneInput,
+} from "../src/zones/policy.ts";
+import { formatZoneReport, type ZoneReportData } from "../src/zones/report.ts";
 
 console.log("== jsonc parsing + config invariants (P0) ==");
 {
@@ -1955,6 +1967,211 @@ console.log("== D98 profile selection: preferences first (issue #92 part 2) ==")
   })());
   ok("preferences beyond the cap fill it alone", selectProfileItems([pref("a"), pref("b"), pref("c")], [fact("f1")], 2).length === 2);
   ok("empty inputs stay empty", selectProfileItems([], [], 5).length === 0);
+}
+
+console.log("== D101 zones v1 (observation-only): policy (§10 acceptance) ==");
+{
+  const NOW = Date.now();
+  const DAY = 86_400_000;
+  const base = (over: Partial<ZoneInput> = {}): ZoneInput => ({
+    id: "m1",
+    scopeKey: "project__x__0123456789ab",
+    scopeKind: "project",
+    status: "active",
+    pinned: false,
+    retrievedCount: 0,
+    usefulSelf: 0,
+    usefulTeam: 0,
+    lastUsefulAt: "",
+    createdAtMs: NOW - 10 * DAY,
+    contentChars: 400,
+    durability: "short",
+    ...over,
+  });
+  const zone = (m: ZoneInput) => computeZone(m, ZONE_PARAMS, NOW).zone;
+
+  // Assignment: pinned → Hot resident; useful thresholds per scope.
+  ok("pinned → Hot resident", zone(base({ pinned: true })) === "hot");
+  ok("personal useful_self ≥ 2 → Hot",
+    zone(base({ scopeKind: "personal", scopeKey: "personal", usefulSelf: 2 })) === "hot");
+  ok("personal useful_self 1 stays Warm",
+    zone(base({ scopeKind: "personal", scopeKey: "personal", usefulSelf: 1 })) === "warm");
+  ok("project useful total ≥ 2 → Hot",
+    zone(base({ usefulSelf: 1, usefulTeam: 1 })) === "hot");
+  ok("project useful_team ≥ 2 alone → Hot",
+    zone(base({ usefulTeam: 2 })) === "hot");
+  ok("reuse_rate ≥ 0.5 with retrieved ≥ 5 → Hot",
+    zone(base({ retrievedCount: 10, usefulSelf: 3, usefulTeam: 2 })) === "hot");
+  // The rate rule's retrieved-min is the live discriminator: rate 0.5
+  // with retrieved 2 and total 1 stays Warm (the total rule at 2 would
+  // also promote a useful-2 memory, so the rate rule only binds above it).
+  ok("reuse_rate 0.5 but retrieved < 5 and total < 2 stays Warm",
+    zone(base({ retrievedCount: 2, usefulSelf: 1, lastUsefulAt: new Date(NOW - DAY).toISOString() })) === "warm");
+
+  // Decay: no useful within the window → Cold; boundary is strict (> 180d).
+  ok("never useful, written 200d ago → Cold",
+    zone(base({ createdAtMs: NOW - 200 * DAY })) === "cold");
+  ok("never useful, written 180d ago stays Warm",
+    zone(base({ createdAtMs: NOW - 180 * DAY })) === "warm");
+  ok("last useful 181d ago → Cold",
+    zone(base({
+      usefulSelf: 1,
+      lastUsefulAt: new Date(NOW - 181 * DAY).toISOString(),
+      createdAtMs: NOW - 400 * DAY,
+    })) === "cold");
+  ok("recently useful → Warm",
+    zone(base({ usefulSelf: 1, lastUsefulAt: new Date(NOW - 2 * DAY).toISOString() })) === "warm");
+
+  // No silence clock for residents: a Hot memory unmarked for a year stays Hot.
+  ok("no silence clock — Hot resident unmarked 400d stays Hot",
+    zone(base({
+      usefulSelf: 3,
+      lastUsefulAt: new Date(NOW - 400 * DAY).toISOString(),
+      createdAtMs: NOW - 500 * DAY,
+    })) === "hot");
+
+  // Zombies: retrieved ≥ 5, useful == 0 → flagged, Warm (demotion candidate, not exile).
+  const zombie = base({ retrievedCount: 6 });
+  ok("zombie flagged (retrieved 6, useful 0)",
+    computeZone(zombie, ZONE_PARAMS, NOW).zombie === true && zone(zombie) === "warm");
+  ok("retrieved 4, useful 0 is not a zombie",
+    computeZone(base({ retrievedCount: 4 }), ZONE_PARAMS, NOW).zombie === false);
+
+  // Lifecycle caps: superseded/deprecated leave Hot immediately; retracted/archived never resident.
+  ok("superseded resident leaves Hot",
+    zone(base({ status: "superseded", usefulSelf: 3, lastUsefulAt: new Date(NOW - DAY).toISOString() })) === "warm");
+  ok("deprecated caps at Warm even with useful 3",
+    zone(base({ status: "deprecated", usefulSelf: 3, lastUsefulAt: new Date(NOW - DAY).toISOString() })) === "warm");
+  ok("retracted → Cold even when pinned",
+    zone(base({ status: "retracted", pinned: true })) === "cold");
+  ok("archived → Cold",
+    zone(base({ status: "archived" })) === "cold");
+
+  // Re-promotion inputs: a Cold memory with a fresh useful mark recomputes Warm.
+  const coldThenUseful = base({
+    createdAtMs: NOW - 200 * DAY,
+    usefulSelf: 1,
+    lastUsefulAt: new Date(NOW - DAY).toISOString(),
+  });
+  ok("Cold memory marked useful returns to Warm", zone(coldThenUseful) === "warm");
+
+  // reuse_rate helper: null when never retrieved, ratio otherwise (can exceed 1.0, D77).
+  ok("reuse_rate null when never retrieved", reuseRateFor(base()) === null);
+  ok("reuse_rate is useful/retrieved", reuseRateFor(base({ retrievedCount: 4, usefulSelf: 3 })) === 0.75);
+
+  // Eviction: pins never evicted; unpinned residents first, lowest-signal
+  // first; working set trims last. Budget 500 tokens.
+  const resident = (id: string, useful: number, pinned = false, tokens = 120) => ({
+    id, pinned, useful, reuseRate: useful > 0 ? 0.5 : 0, updatedAtMs: NOW, tokens,
+  });
+  const staged = (id: string, relevance: number | null, tokens = 120) => ({ id, relevance, tokens });
+  // 3 residents + 2 staged at 120 tokens = 600 > 500: evict the
+  // lowest-signal unpinned resident (r1, useful 0) → 480, within budget.
+  const over = applyHotBudget(
+    [resident("r1", 0), resident("r2", 5), resident("r3", 0, true)],
+    [staged("s1", 1.0), staged("s2", 5.0)],
+    ZONE_PARAMS,
+  );
+  ok("eviction keeps pins and highest-signal residents",
+    over.keptResidents.map((r) => r.id).join(",") === "r2,r3" &&
+    over.evictedResidents.map((r) => r.id).join(",") === "r1" &&
+    over.keptStaged.length === 2 && over.overBudget === false,
+    `kept=${over.keptResidents.map((r) => r.id)} evicted=${over.evictedResidents.map((r) => r.id)}`);
+  // All residents pinned: nothing can evict, so the working set trims
+  // last — lowest task-relevance first (BM25: higher score = worse rank).
+  // 4 pinned × 100 + 2 staged × 100 = 600 > 500: trim s2 (9.0) → 500.
+  const tight = applyHotBudget(
+    [resident("r1", 1, true, 100), resident("r2", 2, true, 100), resident("r3", 3, true, 100), resident("r4", 4, true, 100)],
+    [staged("s1", 1.0, 100), staged("s2", 9.0, 100)],
+    ZONE_PARAMS,
+  );
+  ok("working set trims last, lowest relevance first",
+    tight.evictedResidents.length === 0 &&
+    tight.trimmedStaged.map((s) => s.id).join(",") === "s2" &&
+    tight.keptStaged.map((s) => s.id).join(",") === "s1" &&
+    tight.overBudget === false,
+    `evicted=${tight.evictedResidents.map((r) => r.id)} trimmed=${tight.trimmedStaged.map((s) => s.id)}`);
+  ok("token estimate is chars/4, minimum 1",
+    estimateTokens(400) === 100 && estimateTokens(0) === 1 && estimateTokens(3) === 1);
+
+  // Histogram: buckets + p80 calibration readout.
+  const hist = usefulIntervalHistogram([
+    { daysToLastUseful: 3 }, { daysToLastUseful: 5 }, { daysToLastUseful: 20 },
+    { daysToLastUseful: 100 }, { daysToLastUseful: 400 },
+  ]);
+  ok("histogram buckets land on the right edges",
+    hist.buckets.join(",") === "2,1,0,1,0,1" && hist.n === 5,
+    `buckets=${hist.buckets.join(",")}`);
+  ok("histogram p80 is the 80th percentile", hist.p80Days === 100, `p80=${hist.p80Days}`);
+  ok("empty histogram reports no p80",
+    usefulIntervalHistogram([]).p80Days === null && usefulIntervalHistogram([]).n === 0);
+
+  // Review queue: rotted entries surface, nothing is deleted (inputs untouched).
+  const queueInputs: ZoneInput[] = [
+    base({ id: "old-sup", status: "superseded", createdAtMs: NOW - 300 * DAY }),
+  ];
+  const queue = buildReviewQueue(
+    {
+      agedNonActive: [{ id: "old-sup", scopeKey: "project__x__0123456789ab", status: "superseded", ageDays: 300 }],
+      auditStale: [{ id: "stale-1", scopeKey: "project__x__0123456789ab", ageDays: 120 }],
+      auditDuplicatePairs: [{ a: "dup-a", b: "dup-b", scopeKey: "project__x__0123456789ab", score: 0.9 }],
+      lintStale: [{ id: "lint-1", scopeKey: "project__x__0123456789ab", other: "old-1" }],
+    },
+    () => "warm",
+  );
+  ok("review queue surfaces all four rotted sources",
+    queue.length === 4 && queue.every((e) => e.zone === "warm"),
+    queue.map((e) => e.id).join(","));
+  ok("review queue mutates nothing (report-only)",
+    queueInputs[0]!.status === "superseded");
+
+  // Consolidation: reuse numbers propose, never promote (durability untouched).
+  const cand = consolidationCandidates([
+    base({ id: "c1", usefulSelf: 2, lastUsefulAt: new Date(NOW - DAY).toISOString() }),
+    base({ id: "c2", usefulSelf: 1, lastUsefulAt: new Date(NOW - DAY).toISOString() }),
+    base({ id: "c3", usefulSelf: 3, durability: "long" }),
+    base({ id: "c4", usefulSelf: 3, status: "superseded" }),
+  ]);
+  ok("consolidation proposes only short-term actives clearing reuse numbers",
+    cand.map((c) => c.id).join(",") === "c1" &&
+    cand[0]!.verifiedBar.generalises === false,
+    cand.map((c) => c.id).join(","));
+
+  // Report rendering: distribution + the NOT-injected marker + histogram.
+  const report: ZoneReportData = {
+    scopes: [
+      { label: "this project", scopeKey: "project__x__0123456789ab", hot: 1, hotPinned: 1, warm: 2, cold: 1, total: 4 },
+      { label: "personal", scopeKey: "personal", hot: 0, hotPinned: 0, warm: 1, cold: 0, total: 1 },
+    ],
+    hotResidents: [{ id: "m1", scopeKey: "project__x__0123456789ab", reason: "pinned by a human", pinned: true }],
+    histogram: { buckets: [1, 0, 0, 0, 0, 0], n: 1, p80Days: 3 },
+    decayWindowDays: 180,
+    stagingEval: { recallAt5: 0.833, queries: 12, measuredAt: "2026-12-07T00:00:00Z", flipBar: 0.7 },
+    staged: [{ id: "m2", via: "standing-signal", tokens: 100, snippet: "warm memory" }],
+    stagedScopeLabel: "this project",
+    coldMatchesSkipped: 1,
+    reviewQueue: [{ id: "old-sup", scopeKey: "project__x__0123456789ab", zone: "warm", reason: "superseded and aged 300d" }],
+    reviewQueueTotal: 1,
+    proposals: [{ id: "c1", scopeKey: "project__x__0123456789ab", evidence: "useful_self=2", verifiedBar: { generalises: false, verified: false, meantToShare: false } }],
+    proposalsTotal: 1,
+    evictedResidents: [],
+    trimmedStaged: [],
+  };
+  const rendered = formatZoneReport(report).join("\n");
+  ok("report shows the distribution per scope",
+    rendered.includes("this project: Hot 1 (pinned 1) · Warm 2 · Cold 1 — 4 memories"));
+  ok("report marks the staged set NOT injected",
+    rendered.includes("computed — NOT injected, observation only"));
+  ok("report shows the staging recall and the Cold skip",
+    rendered.includes("staging recall@5: 0.833") && rendered.includes("1 Cold memory matched"));
+  ok("report shows the review queue and the consolidation proposal",
+    rendered.includes("review queue") && rendered.includes("consolidation proposals"));
+  // Summary mode (sync-status): the count, no snippets, no "and N more".
+  const summary = formatZoneReport(report, { stagedDetail: false }).join("\n");
+  ok("summary staged set shows the count only",
+    summary.includes("staged working set (this project, computed — NOT injected, observation only): 1") &&
+      !summary.includes("warm memory") &&
+      !/… and \d+ more/.test(summary));
 }
 
 console.log(fails === 0 ? "\nALL PASS" : `\n${fails} FAILURES`);

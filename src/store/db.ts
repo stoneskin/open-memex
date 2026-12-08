@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS memories (
   -- D37/D39: pointer to the authoritative doc for a reference memory.
   -- Plain text, never resolved: store + display only.
   canonical_ref TEXT NOT NULL DEFAULT '',
+  -- D101 (zones Q5): human pin — durable Hot intent, survives rebuilds.
+  pinned INTEGER NOT NULL DEFAULT 0,
   content      TEXT NOT NULL,
   cjk          TEXT NOT NULL DEFAULT '',
   content_hash TEXT NOT NULL DEFAULT '',
@@ -135,8 +137,9 @@ END;
  *  10 = D91 added the `derived_from` column (graph layer reads the chain
  *  and derive edges from the index alone).
  *  11 = D37/D39 added the `canonical_ref` column (reference memories
- *  point at the authoritative doc). */
-const SCHEMA_VERSION = 11;
+ *  point at the authoritative doc).
+ *  12 = D101 added the `pinned` column (zones: human pin, Hot intent). */
+const SCHEMA_VERSION = 12;
 
 // D77-L2: reuse counters live in their own table, keyed by memory id. It is
 // created on every open (CREATE IF NOT EXISTS) and deliberately NOT part of
@@ -169,6 +172,22 @@ CREATE TABLE IF NOT EXISTS embedding_vectors (
   dim     INTEGER NOT NULL,
   vector  BLOB NOT NULL,
   PRIMARY KEY (model, hash)
+);
+`;
+
+// D101 (zones §11): durability axis — short-term inbox vs long-term
+// Knowledge. Like the D77 counters it is local, derived state keyed by
+// memory id, never in frontmatter (the pin is the only durable flag
+// that lives in a file), and never dropped by a rebuild: a human
+// confirmation must not vanish because the index rebuilt. The loader
+// reads it as long-term only while the memory is active (§11.2 —
+// durability is lost by lifecycle events, never by disuse).
+// No SCHEMA_VERSION bump: the table is additive with IF NOT EXISTS.
+const DURABILITY_SCHEMA = `
+CREATE TABLE IF NOT EXISTS durability (
+  id         TEXT PRIMARY KEY,
+  status     TEXT NOT NULL DEFAULT 'short',
+  updated_at TEXT NOT NULL DEFAULT ''
 );
 `;
 
@@ -246,6 +265,7 @@ export function db(): AnyDatabase {
   d.exec(USAGE_SCHEMA);
   d.exec(EMBEDDING_SCHEMA);
   d.exec(INJECTION_SCHEMA);
+  d.exec(DURABILITY_SCHEMA);
   if (userVersion(d) < SCHEMA_VERSION) rebuildIndexSchema(d);
   _db = d;
   return d;

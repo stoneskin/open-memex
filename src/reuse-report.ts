@@ -82,7 +82,7 @@ export function formatReuseReport(
   const lines: string[] = ["Reuse (D77 — local counters, never leave this machine):"];
   if (report.tracked === 0) {
     lines.push(
-      "  no data yet — search/list/session-start injection record exposure; memory_useful records usefulness.",
+      "  no data yet — search/list record exposure (session-start injection does not, D101); memory_useful records usefulness.",
     );
     return lines;
   }

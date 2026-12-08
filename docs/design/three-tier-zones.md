@@ -13,6 +13,9 @@ protocol field. When built, it gets a `D<n>` decision entry in
 Stone: only long-term memory has value — it becomes Knowledge); D99 records
 the decision. Still awaiting Stone's review.*
 
+*Update 2026-12-07: Q8 decided — the verified bar decides Knowledge status
+(Stone); Q1–Q7 still open.*
+
 > Source: V2-DESIGN §18 "Three-tier memory zones" (Stone 2026-10-18, from
 > Westenberg "I Deleted My Second Brain" + his own reflection). The hard part
 > was already named there: **the promotion/demotion policy** — what moves
@@ -318,10 +321,11 @@ the resident layer confirming no junk was promoted.
 - **Q8 — Promotion bar for long-term (Knowledge) status.** Reuse evidence
   (the §5 numbers: `useful ≥ 2`, or `reuse_rate ≥ 0.5` with
   `retrieved_count ≥ 5`) or the verified bar (generalises + verified +
-  meant to be shared, per Stone 2026-12-02)? *Recommendation: the verified
-  bar decides Knowledge status; reuse evidence decides residence (§5) and
-  candidacy for the consolidation pass. The pass proposes automatically;
-  confirmation is human (or D78-style batch confirm).*
+  meant to be shared, per Stone 2026-12-02)? *Decided 2026-12-07 (Stone):
+  the verified bar decides Knowledge status; reuse evidence decides
+  residence (§5) and candidacy for the consolidation pass. The pass
+  proposes automatically; confirmation is human (or D78-style batch
+  confirm).*
 
 ## 10. Acceptance (Given / When / Then)
 
@@ -438,11 +442,10 @@ a human decision, not an automatic one.
 
 On a periodic pass (the "Dreaming" step in the meow §18 note) the
 consolidation proposes promotions from short-term to long-term. The
-promotion bar is open question Q8: the candidate readings are reuse
-evidence (the §5 Hot-promotion numbers) and the verified bar
-(generalises + verified + meant to be shared, per Stone 2026-12-02).
-Recommendation: the verified bar decides Knowledge status; reuse evidence
-decides residence (§5) and candidacy for the pass. The pass is automatic
+promotion bar is decided (Q8, Stone 2026-12-07): the verified bar
+(generalises + verified + meant to be shared) decides Knowledge status;
+reuse evidence (the §5 Hot-promotion numbers) decides residence (§5) and
+candidacy for the pass. The pass is automatic
 in proposing; confirmation is human (or a D78-style batch confirm).
 Nothing auto-deletes — demotion and the delete queue follow §5, and a
 re-extracted / re-consolidated memory never counts as new independent

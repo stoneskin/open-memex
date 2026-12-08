@@ -25,7 +25,7 @@ docs, not here.
 - [ ] Zones + auto-capture — specs drafted 2026-11-26
   (`docs/design/three-tier-zones.md`, `docs/design/auto-capture.md`),
   thinktank-reviewed, awaiting Stone's review before building; zones Q8
-  promotion bar still undecided.
+  decided 2026-12-07 (verified bar for Knowledge), Q1–Q7 still open.
 - [ ] Retrieval-eval fixture — project-scope tier.
 - [ ] Cross-agent study.
 - [ ] Injection-cost discipline (on-demand loading).

@@ -460,8 +460,8 @@ ok("migrate personal→project runs", r.code === 0, (r.err || r.out).slice(0, 15
   const ver = (after.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
   const cols = (after.prepare("PRAGMA table_info(memories)").all() as { name: string }[]).map((c) => c.name);
   after.close();
-  ok("D87: stale store migrates to current schema (v11 since D37/D39)", ver === 11, `user_version=${ver}`);
-  ok("D87: migrated table has alias/target/expansions/derived_from/canonical_ref", ["alias", "target", "expansions", "derived_from", "canonical_ref"].every((c) => cols.includes(c)), cols.join(","));
+  ok("D87: stale store migrates to current schema (v12 since D101)", ver === 12, `user_version=${ver}`);
+  ok("D87: migrated table has alias/target/expansions/derived_from/canonical_ref/pinned", ["alias", "target", "expansions", "derived_from", "canonical_ref", "pinned"].every((c) => cols.includes(c)), cols.join(","));
 }
 
 // ---------- 10. capture / doctor / mcp --print-config / init ----------
@@ -936,7 +936,7 @@ ${body}
   {
     const D = createRequire(import.meta.url)("better-sqlite3");
     const conn = new D(dbPath);
-    conn.exec("PRAGMA user_version = 9"); // stale only vs the current v11 (D37/D39)
+    conn.exec("PRAGMA user_version = 9"); // stale only vs the current v12 (D101)
     conn.close();
     cliRetry(["list"], d77Proj); // opens db() -> rebuildIndexSchema -> syncScope
     const after = new D(dbPath, { readonly: true });
@@ -946,7 +946,7 @@ ${body}
       const usage = after
         .prepare("SELECT retrieved_count, useful_self, useful_team FROM memory_usage WHERE id = ?")
         .get(uId) as { retrieved_count: number; useful_self: number; useful_team: number } | undefined;
-      ok("forced schema rebuild happened (v9 -> v11)", ver === 11, `user_version=${ver}`);
+      ok("forced schema rebuild happened (v9 -> v12)", ver === 12, `user_version=${ver}`);
       ok("rebuild re-synced memories from Markdown", mem.n === 1, `memories=${mem.n}`);
       ok(
         "counters survive the schema rebuild (D77-L2)",
@@ -1082,6 +1082,121 @@ ${body}
   // Unknown scope id on both sides still escapes clearly.
   r = cli(["graph", "path", gTagB, "01BBBBBBBBBBBBBBBBBBBBBBBB"], graphProj);
   ok("path fails on a missing endpoint", r.code !== 0 && /no memory with id/.test(r.out + r.err));
+}
+
+// ---------- D101: zones v1 (observation-only) ----------
+console.log("== D101 zones v1 (observation-only) ==");
+{
+  const zonesProj = mkproj("zonesproj");
+  const zHot = addMem(["zones deploy runbook: rollback reverts the merge commit", "--tag", "deploy"], zonesProj);
+  const zWarm = addMem(["zones deploy dashboard shows who deployed what", "--tag", "deploy"], zonesProj);
+  const zPin = addMem(["zones oncall rotation is weekly, handoff on Mondays", "--tag", "oncall"], zonesProj);
+  const zCold = addMem(["zones legacy deploy script from the old Jenkins host", "--tag", "deploy"], zonesProj);
+  ok("zones seeds have ids", [zHot, zWarm, zPin, zCold].every((id) => id.length > 0));
+
+  // Cold: the CLI always stamps now, so backdate the file by hand, then
+  // reindex — the index picks up the 2025 dates and the zone follows.
+  const memRoot = path.join(TESTENV.MY_O_MEMORY_HOME as string, "memories");
+  let coldFile = "";
+  const walkCold = (d: string) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walkCold(p);
+      else if (e.name === zCold + ".md") coldFile = p;
+    }
+  };
+  walkCold(memRoot);
+  ok("cold seed file found", coldFile.length > 0);
+  const coldRaw = fs.readFileSync(coldFile, "utf8");
+  // Quoted: an unquoted YAML timestamp parses as a Date, and timeToMs
+  // falls back to now for non-string input — the backdate would silently
+  // vanish. (The add path quotes timestamps for exactly this reason.)
+  fs.writeFileSync(
+    coldFile,
+    coldRaw
+      .replace(/^created_at: .*$/m, 'created_at: "2025-01-01T00:00:00Z"')
+      .replace(/^updated_at: .*$/m, 'updated_at: "2025-01-01T00:00:00Z"'),
+    "utf8",
+  );
+  r = cli(["reindex"], zonesProj);
+  ok("reindex picks up the backdated file", r.code === 0, (r.err || r.out).slice(0, 200));
+  // The file backdate alone does NOT move the index: upsertFromFile
+  // treats created_at as immutable (creation is a fact, not a field to
+  // rewrite), so a re-sync keeps the original created_at and the memory
+  // stays Warm. Set the row directly, D87-fixture style — the file
+  // already says 2025, so file and index agree afterwards.
+  {
+    const D = createRequire(import.meta.url)("better-sqlite3");
+    const conn = new D(dbPath);
+    conn.prepare("UPDATE memories SET created_at = ?, updated_at = ? WHERE id = ?").run(1735689600000, 1735689600000, zCold);
+    conn.close();
+  }
+
+  // Earn Hot via explicit useful marks (project total ≥ 2).
+  cli(["useful", zHot], zonesProj);
+  cli(["useful", zHot], zonesProj);
+  // Pin: durable human intent, written to the file itself.
+  r = cli(["zones", "pin", zPin], zonesProj);
+  ok("zones pin reports the pin", r.code === 0 && /pinned — Hot resident/.test(r.out), r.out.slice(0, 200));
+  const pinRaw = fs.readFileSync(coldFile.replace(zCold + ".md", zPin + ".md"), "utf8");
+  ok("pin lands in frontmatter (survives rebuilds)", /^pinned: true$/m.test(pinRaw));
+
+  r = cli(["zones"], zonesProj);
+  ok("zones report shows the distribution",
+    /Hot 2 \(pinned 1\) · Warm 1 · Cold 1/.test(r.out), r.out.slice(0, 400));
+  ok("zones report marks the staged set NOT injected",
+    /computed — NOT injected, observation only/.test(r.out));
+  const stagedSection = (r.out.split("staged working set")[1] ?? "").split("review queue")[0] ?? "";
+  ok("staged set holds the Warm memory, not the Hot one",
+    stagedSection.includes(zWarm) && !stagedSection.includes(zHot), stagedSection.slice(0, 300));
+  ok("zones report shows the histogram and the staging recall",
+    /useful-interval histogram/.test(r.out) && /staging recall@5/.test(r.out));
+  const proposalsSection = (r.out.split("consolidation proposals")[1] ?? "").split("detail:")[0] ?? "";
+  ok("zones report proposes the Hot memory for consolidation",
+    proposalsSection.includes(zHot));
+  ok("zones report shows the review queue", /review queue/.test(r.out));
+
+  // Pin survives a forced schema rebuild (the Q5 decision: frontmatter,
+  // not index-only) — same trick as the D87 fixture.
+  {
+    const D = createRequire(import.meta.url)("better-sqlite3");
+    const conn = new D(dbPath);
+    conn.exec("PRAGMA user_version = 9");
+    conn.close();
+    r = cli(["zones"], zonesProj);
+    ok("pin survives a forced schema rebuild", /Hot 2 \(pinned 1\)/.test(r.out), r.out.slice(0, 300));
+  }
+
+  // Re-promotion: a Cold memory marked useful returns to Warm.
+  cli(["useful", zCold], zonesProj);
+  r = cli(["zones"], zonesProj);
+  ok("Cold memory marked useful returns to Warm",
+    /Hot 2 \(pinned 1\) · Warm 2 · Cold 0/.test(r.out), r.out.slice(0, 400));
+
+  // Consolidation confirm: the proposal leaves the list once confirmed.
+  r = cli(["zones", "confirm", zHot], zonesProj);
+  ok("zones confirm asserts the verified bar",
+    r.code === 0 && /verified bar/.test(r.out) && new RegExp(`confirm ${zHot} — short-term → long-term`).test(r.out),
+    r.out.slice(0, 300));
+  r = cli(["zones"], zonesProj);
+  const proposalsTail = (r.out.split("consolidation proposals")[1] ?? "");
+  ok("confirmed memory leaves the proposals", !proposalsTail.includes(zHot), proposalsTail.slice(0, 200));
+
+  // Unpin: back to evidence-earned residence.
+  r = cli(["zones", "unpin", zPin], zonesProj);
+  ok("zones unpin reports the unpin", r.code === 0 && /unpinned — back to evidence-earned/.test(r.out), r.out.slice(0, 200));
+  r = cli(["zones"], zonesProj);
+  ok("unpinned memory leaves Hot", /Hot 1 \(pinned 0\) · Warm 3 · Cold 0/.test(r.out), r.out.slice(0, 400));
+
+  // Unknown ids fail that id without touching the rest.
+  r = cli(["zones", "pin", "01NOPE00000000000000000000"], zonesProj);
+  ok("zones pin fails on an unknown id", r.code !== 0);
+  r = cli(["zones", "confirm", "01NOPE00000000000000000000"], zonesProj);
+  ok("zones confirm refuses an unknown id", r.code !== 0);
+
+  // sync-status carries the zones block too.
+  r = cli(["sync-status"], zonesProj);
+  ok("sync-status shows the zones block", /Zones \(D101/.test(r.out) && /computed — NOT injected/.test(r.out));
 }
 
 console.log("\n================ SUMMARY ================");

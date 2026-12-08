@@ -32,8 +32,9 @@ import { paths, projectRoot, isInRepoMemoryFile } from "./paths.ts";
 import { redact } from "./redact.ts";
 import { lengthNudge } from "./capture/length.ts";
 import { readWorkingState, clearWorkingState, workingStatePath } from "./working-state.ts";
-import { refreshGraph, refreshGraphQuiet, ensureGraph, loadGraphEdges, loadGraphNodes, loadAllMemoryIds, stageVerdict, listStagedVerdicts } from "./store/graph.ts";
+import { refreshGraph, refreshGraphQuiet, ensureGraph, loadGraphEdges, loadGraphNodes, loadAllMemoryIds, stageVerdict, listStagedVerdicts, getStagedVerdict, acceptStagedVerdict, declineStagedVerdict, listVerdictQueuePairKeys } from "./store/graph.ts";
 import { checkAdmissibility, looksLikeEdgeVerdict, type SemanticVerdict } from "./graph/admissibility.ts";
+import { findSemanticCandidates, CANDIDATE_CAP_DEFAULT } from "./graph/candidates.ts";
 import { graphNeighbours, shortestPath } from "./graph/queries.ts";
 import { lintGraph } from "./graph/lint.ts";
 import { formatCurationAction, formatBatchSummary, formatBatchProposal } from "./curate.ts";
@@ -531,6 +532,10 @@ Usage:
   open-memex graph verdict --from <id> --to <id> --type supports|contradicts --span-from "..." --span-to "..." --relation "..." [--resolution unresolved|superseded-by] [--model-confidence <value>] [--json]
                                          stage one semantic-edge verdict (admissibility-checked; D97, llm-half §4)
   open-memex graph verdicts [--json]     list staged verdicts awaiting human review
+  open-memex graph semantic [--limit N] [--json]
+                                         list deterministic candidate pairs for semantic edges — canonical-ref / rare-tag first, overlap second (D102, llm-half §4)
+  open-memex graph review --accept <id> | --decline <id> [--reason "..."] [--json]
+                                         human review of a staged verdict: accept writes the edge (high), decline drops it with the reason (D102)
 
 Every hop reports its edge type, provenance and confidence — EXTRACTED
 means the link was explicit in the source (a supersede chain, a
@@ -544,6 +549,12 @@ one sentence quoting both spans, and a contradicts edge names its
 resolution (unresolved, or superseded-by — which drops as redundant).
 Model-generated edges cap at medium confidence; only a human accept
 promotes one to high. The check verifies form, never truth.
+
+\`graph semantic\` lists deterministic candidate pairs (no model call, no
+staging — the agent loop judges each pair through \`graph verdict\`); the
+human confirms through \`graph review\`. Accepted semantic edges survive
+graph rebuilds (refreshGraph snapshots them); an endpoint superseded or
+retracted drops its edges.
 
 Writes (add / supersede / forget / propose / promote) refresh the graph
 automatically; graph build is the manual repair. Lint only reports.
@@ -1253,6 +1264,101 @@ async function main() {
             `- ${r.id}: ${r.from} --${r.type}/${r.confidence}--> ${r.to} [${r.status}] ${r.relation}`,
           );
         }
+      });
+      return;
+    }
+
+    // D102 (llm-half §4): deterministic candidate generation. No model
+    // call here — the command lists pairs for the agent loop to judge
+    // through `graph verdict`; with no agent loop it lists and judges
+    // nothing. Candidates are ranked (canonical-ref / rare-tag first,
+    // lexical overlap second) and capped per run; the cap and the
+    // overflow are recorded in the report.
+    if (sub === "semantic") {
+      const limit = (() => {
+        if (flags.limit === undefined || flags.limit === "true") return undefined;
+        const n = Number(flags.limit);
+        if (!Number.isInteger(n) || n < 1) return undefined;
+        return n;
+      })();
+      syncThen(() => {
+        ensureGraph(project.key, cfg);
+        const nodes = loadGraphNodes(project.key);
+        const cap = limit ?? cfg.graphSemanticCap ?? CANDIDATE_CAP_DEFAULT;
+        const report = findSemanticCandidates(
+          nodes,
+          loadGraphEdges(project.key),
+          listVerdictQueuePairKeys(project.key),
+          cap,
+        );
+        if (flags.json === "true") {
+          console.log(JSON.stringify(report, null, 2));
+          return;
+        }
+        console.log(
+          `semantic candidates (${project.key}): ${report.shown} of ${report.total} pairs (cap ${report.cap}${report.overflow > 0 ? `, ${report.overflow} waiting for the next run` : ""})`,
+        );
+        if (report.candidates.length === 0) {
+          console.log("no candidate pairs — every pair already shares an edge, is under review, or was declined.");
+          return;
+        }
+        const snippet = (id: string) => {
+          const n = nodes.find((x) => x.id === id);
+          return n ? n.body.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+        };
+        for (const c of report.candidates) {
+          console.log(`- ${c.from} -- ${c.to} [${c.detail}]`);
+          console.log(`    ${snippet(c.from)}`);
+          console.log(`    ${snippet(c.to)}`);
+        }
+        console.log("judge each pair through `graph verdict` (one structured verdict per call); nothing is staged by listing.");
+      });
+      return;
+    }
+
+    // D102 (llm-half §4/§8): human review of staged verdicts. Accept
+    // writes the semantic edge (INFERRED, high — only a human accept
+    // promotes one to high); decline drops it with the reason, counted.
+    // Nothing auto-accepts; the queue keeps decided rows as the audit trail.
+    if (sub === "review") {
+      const acceptId = flags.accept;
+      const declineId = flags.decline;
+      if ((!acceptId && !declineId) || (acceptId && declineId)) {
+        console.error(
+          `usage: open-memex graph review --accept <queue-id> | --decline <queue-id> [--reason "..."] [--json]`,
+        );
+        process.exit(1);
+      }
+      syncThen(() => {
+        const nodes = loadGraphNodes(project.key);
+        if (acceptId) {
+          const res = acceptStagedVerdict(project.key, acceptId, nodes);
+          if (!res.ok) {
+            console.error(`review: ${res.reason}`);
+            process.exit(1);
+          }
+          // The mutating-path rule: a write refreshes the graph, which
+          // also recomputes the stored edge count with the new edge.
+          refreshGraphQuiet(project.key, cfg);
+          if (flags.json === "true") {
+            console.log(JSON.stringify({ accepted: true, verdict: res.verdict, edge: res.edge }, null, 2));
+            return;
+          }
+          console.log(
+            `accepted: ${res.verdict!.id} — ${res.edge!.from} --${res.edge!.type}/high--> ${res.edge!.to} (semantic edge in graph)`,
+          );
+          return;
+        }
+        const res = declineStagedVerdict(project.key, declineId!, flags.reason);
+        if (!res.ok) {
+          console.error(`review: ${res.reason}`);
+          process.exit(1);
+        }
+        if (flags.json === "true") {
+          console.log(JSON.stringify({ declined: true, verdict: res.verdict }, null, 2));
+          return;
+        }
+        console.log(`declined: ${res.verdict!.id} — ${res.verdict!.from} --${res.verdict!.type}--> ${res.verdict!.to} (${res.reason})`);
       });
       return;
     }

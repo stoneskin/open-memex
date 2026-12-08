@@ -19,7 +19,14 @@
  * source of truth (D1).
  */
 
-export type EdgeType = "supersedes" | "derived-from" | "relates-to";
+export type EdgeType =
+  | "supersedes"
+  | "derived-from"
+  | "relates-to"
+  // D102 (llm-half §8): the two semantic types, written only by the
+  // review-accept path (`graph review`), never by extractEdges.
+  | "supports"
+  | "contradicts";
 export type Provenance = "EXTRACTED" | "INFERRED";
 export type Confidence = "high" | "medium" | "low";
 
@@ -34,6 +41,8 @@ export interface GraphNode {
   supersedes?: string | null;
   /** Frontmatter `derived_from` (propose-copies point at the personal original). */
   derived_from?: string | null;
+  /** Frontmatter `canonical_ref` (D37/D39) — candidate generation (D102) ranks pairs sharing one first. */
+  canonicalRef?: string;
   /** Optional pre-truncated one-liner for outline rendering. */
   snippet?: string;
 }
@@ -47,6 +56,12 @@ export interface GraphEdge {
   confidence: Confidence;
   /** What produced the edge (e.g. `shared-tag:deploy,ci`), for query receipts. */
   via: string;
+  /**
+   * D102 (llm-half §8): true when the edge is LLM-judged (an accepted
+   * verdict). Structural edges leave this unset — the `semantic` column
+   * on `graph_edges` carries it in storage, and `loadGraphEdges` sets it.
+   */
+  semantic?: boolean;
 }
 
 /**

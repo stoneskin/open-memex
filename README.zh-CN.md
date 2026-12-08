@@ -657,6 +657,8 @@ open-memex graph build  # 重建知识图谱（仅结构边；写入时自动刷
 open-memex graph lint   # 孤立节点、悬空边、近重复对（只报告，不自动处理）
 open-memex graph verdict --from <id> --to <id> --type supports|contradicts --span-from "..." --span-to "..." --relation "..." [--resolution unresolved|superseded-by] [--model-confidence <value>] [--json]  # 提交一条语义边裁决（先过 admissibility 检查；D97）
 open-memex graph verdicts  # 列出待人工审核的已暂存裁决
+open-memex graph semantic [--limit N] [--json]  # 提议语义边的候选对（D102）：第一档共享 canonical_ref / 稀有 tag，第二档词面重叠 ≥ 0.8；每轮上限 20 对（配置 graphSemanticCap）；只列出，不暂存任何裁决
+open-memex graph review --accept <id> | --decline <id> [--reason "..."] [--json]  # 人工审核一条已暂存裁决（D102）：接受写入 INFERRED/high/semantic=1 的边（重建后仍在）；拒绝带理由丢弃；两者都幂等
 open-memex zones [--query "..."]   # 三层 zones，只观察不干预（D101）：各作用域分布、有用间隔直方图、staging recall@5、评审队列、整合提案——算出来的，不是注入的；首轮注入不变
 open-memex zones pin <id...>       # 置顶：人定的 Hot 常驻，写进 frontmatter（重建后仍在）
 open-memex zones unpin <id...>     # 取消置顶：回到凭证据的常驻
@@ -689,6 +691,8 @@ open-memex graph path <a> <b>          # 最短跳链，带凭据
 open-memex graph lint [--json]         # 孤立节点、悬空边、近陈旧对
 open-memex graph verdict --from <id> --to <id> --type supports|contradicts --span-from "..." --span-to "..." --relation "..." [--resolution unresolved|superseded-by] [--model-confidence <value>] [--json]  # 提交一条语义边裁决（先过 admissibility 检查）
 open-memex graph verdicts [--json]     # 列出待人工审核的已暂存裁决
+open-memex graph semantic [--limit N] [--json]   # 提议语义边的候选对（D102）：第一档共享 canonical_ref / 稀有 tag，第二档重叠 ≥ 0.8；每轮上限 20 对
+open-memex graph review --accept <id> | --decline <id> [--reason "..."] [--json]   # 人工审核一条已暂存裁决（D102）：接受写入 INFERRED/high 的边（重建后仍在）；拒绝带理由丢弃
 ```
 
 `lint` 只报告——不自动处理，由人决定。同一份报告就是 D78 提交前策展（D93/D95）的输入：`submit` 在策展前先打印它，它标出的近陈旧对正是 batch-confirm 屏幕的候选。语义边裁决（`graph verdict`，D97）只有同时满足以下条件才可暂存：两端都是 active 记忆、每段引用原文可在对应端点正文里逐字找到、关系句是一句且引用了两段原文、contradicts 边要注明处理状态；本身就是一整句的引用片段可以带上句末句号（句号可以落在引用片段的闭引号里）。模型生成的边置信度最高 medium，只有人接受后才能升到 high。检查只验形式、不验真假——而且在暂存之前就跑，不合格的裁决进不了审核队列。图谱接口仅限 CLI；MCP 表面保持十三个记忆工具不变。

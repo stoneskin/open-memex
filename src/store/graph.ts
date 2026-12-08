@@ -16,8 +16,10 @@
  *   (`graph verdict`) after the admissibility check; never by the
  *   write-path refresh, never by the memory outbox (an edge verdict
  *   staged there would be published as a memory by submit). Rows stay
- *   `pending` until a review step accepts or declines them — that step
- *   is a later slice, not this one.
+ *   `pending` until a human accepts or declines them (`graph review`,
+ *   D102) — accept writes the semantic edge into `graph_edges`
+ *   (INFERRED, `high`, `semantic` = 1); decline records the reason.
+ *   The queue is the audit trail: decided rows are kept, never deleted.
  *
  * Project scope only in D91 (decision): personal memories stay out of the
  * graph per §20.5's sync rule; the entry point no-ops for the personal key
@@ -35,6 +37,8 @@ import {
   type Confidence,
 } from "../graph/extract.ts";
 import type { SemanticVerdict } from "../graph/admissibility.ts";
+import { checkAdmissibility } from "../graph/admissibility.ts";
+import { candidatePairKey } from "../graph/candidates.ts";
 import { renderOutline } from "../graph/outline.ts";
 
 const GRAPH_SCHEMA = `
@@ -46,6 +50,7 @@ CREATE TABLE IF NOT EXISTS graph_edges (
   provenance TEXT NOT NULL,
   confidence TEXT NOT NULL,
   via        TEXT NOT NULL,
+  semantic   INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (scope_key, from_id, to_id, edge_type)
 );
 CREATE TABLE IF NOT EXISTS graph_meta (
@@ -69,6 +74,7 @@ CREATE TABLE IF NOT EXISTS graph_verdict_queue (
   relation         TEXT NOT NULL,
   resolution       TEXT NOT NULL,
   status           TEXT NOT NULL DEFAULT 'pending',
+  review_reason    TEXT,
   created_at       TEXT NOT NULL
 );
 `;
@@ -77,6 +83,21 @@ let _graphSchemaReady = false;
 function ensureSchema(): void {
   if (_graphSchemaReady) return;
   db().exec(GRAPH_SCHEMA);
+  // Additive migrations for stores built before this slice (the graph
+  // tables live outside the versioned schema by design, so columns
+  // arrive here, not through SCHEMA_VERSION): a missing column is
+  // added, never a rebuild — the graph is derived, but the verdict
+  // queue's human decisions are not rebuildable from Markdown.
+  const hasColumn = (table: string, column: string): boolean => {
+    const rows = db().prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    return rows.some((r) => r.name === column);
+  };
+  if (!hasColumn("graph_edges", "semantic")) {
+    db().exec(`ALTER TABLE graph_edges ADD COLUMN semantic INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (!hasColumn("graph_verdict_queue", "review_reason")) {
+    db().exec(`ALTER TABLE graph_verdict_queue ADD COLUMN review_reason TEXT`);
+  }
   _graphSchemaReady = true;
 }
 
@@ -139,15 +160,47 @@ export function refreshGraph(scopeKey: string, cfg?: MyOMemoryConfig): RefreshRe
   const d = db();
   d.exec("BEGIN");
   try {
+    // D102 (llm-half §8): the rebuild snapshots accepted semantic edges
+    // BEFORE the DELETE and re-inserts them after — a write-path refresh
+    // preserves them, it does not create them. Only rows whose endpoint
+    // was superseded or retracted are dropped (the supersede chain
+    // already says what they said); a missing endpoint is kept, like a
+    // dangling structural edge, and stays lint-visible.
+    const semanticBefore = d
+      .prepare(
+        `SELECT from_id, to_id, edge_type, provenance, confidence, via
+         FROM graph_edges WHERE scope_key = ? AND semantic = 1`,
+      )
+      .all(scopeKey) as Array<{
+      from_id: string;
+      to_id: string;
+      edge_type: string;
+      provenance: string;
+      confidence: string;
+      via: string;
+    }>;
+    const statusById = new Map(rows.map((r) => [r.id, r.status]));
+    const droppedSemantic = (e: { from_id: string; to_id: string }): boolean => {
+      const s = statusById.get(e.from_id);
+      if (s === "superseded" || s === "retracted") return true;
+      const t = statusById.get(e.to_id);
+      return t === "superseded" || t === "retracted";
+    };
+    const semanticKept = semanticBefore.filter((e) => !droppedSemantic(e));
+
     d.prepare(`DELETE FROM graph_edges WHERE scope_key = ?`).run(scopeKey);
     const insert = d.prepare(
       `INSERT OR IGNORE INTO graph_edges
-       (scope_key, from_id, to_id, edge_type, provenance, confidence, via)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+       (scope_key, from_id, to_id, edge_type, provenance, confidence, via, semantic)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const e of edges) {
-      insert.run(scopeKey, e.from, e.to, e.type, e.provenance, e.confidence, e.via);
+      insert.run(scopeKey, e.from, e.to, e.type, e.provenance, e.confidence, e.via, 0);
     }
+    for (const e of semanticKept) {
+      insert.run(scopeKey, e.from_id, e.to_id, e.edge_type, e.provenance, e.confidence, e.via, 1);
+    }
+    const totalEdges = edges.length + semanticKept.length;
 
     // The outline compiles the VISIBLE set (active memories — superseded
     // versions are history, not "what is in memory"; §20.4's query side
@@ -174,7 +227,7 @@ export function refreshGraph(scopeKey: string, cfg?: MyOMemoryConfig): RefreshRe
       scopeKey,
       new Date().toISOString(),
       nodes.length,
-      edges.length,
+      totalEdges,
       rendered.lines.join("\n"),
       JSON.stringify(rendered.exposureIds),
     );
@@ -182,7 +235,7 @@ export function refreshGraph(scopeKey: string, cfg?: MyOMemoryConfig): RefreshRe
     return {
       scopeKey,
       nodes: nodes.length,
-      edges: edges.length,
+      edges: totalEdges,
       topics: rendered.topics.length,
       outlineLines: rendered.lines.length,
     };
@@ -267,7 +320,7 @@ export function loadGraphEdges(scopeKey: string): GraphEdge[] {
   ensureSchema();
   const rows = db()
     .prepare(
-      `SELECT from_id, to_id, edge_type, provenance, confidence, via
+      `SELECT from_id, to_id, edge_type, provenance, confidence, via, semantic
        FROM graph_edges WHERE scope_key = ?`,
     )
     .all(scopeKey) as Array<{
@@ -277,6 +330,7 @@ export function loadGraphEdges(scopeKey: string): GraphEdge[] {
     provenance: GraphEdge["provenance"];
     confidence: GraphEdge["confidence"];
     via: string;
+    semantic: number;
   }>;
   return rows.map((r) => ({
     from: r.from_id,
@@ -285,6 +339,7 @@ export function loadGraphEdges(scopeKey: string): GraphEdge[] {
     provenance: r.provenance,
     confidence: r.confidence,
     via: r.via,
+    semantic: r.semantic === 1,
   }));
 }
 
@@ -292,9 +347,9 @@ export function loadGraphEdges(scopeKey: string): GraphEdge[] {
 export function loadGraphNodes(scopeKey: string): GraphNode[] {
   const rows = db()
     .prepare(
-      `SELECT id, type, tags, content, status, superseded_by FROM memories WHERE scope_key = ?`,
+      `SELECT id, type, tags, content, status, superseded_by, canonical_ref FROM memories WHERE scope_key = ?`,
     )
-    .all(scopeKey) as Array<{ id: string; type: string; tags: string; content: string; status: string; superseded_by: string | null }>;
+    .all(scopeKey) as Array<{ id: string; type: string; tags: string; content: string; status: string; superseded_by: string | null; canonical_ref: string }>;
   // Same derivation as refreshGraph: a row's `superseded_by` points forward
   // (old → new), so the target of that pointer is the newer memory that
   // superseded it. The admissibility check reads this for rule 4.
@@ -309,6 +364,7 @@ export function loadGraphNodes(scopeKey: string): GraphNode[] {
     tags: r.tags ? r.tags.split(",").map((t) => t.trim()).filter(Boolean) : [],
     body: r.content,
     supersedes: supersedesByTarget.get(r.id) ?? null,
+    canonicalRef: r.canonical_ref ? r.canonical_ref : undefined,
   }));
 }
 
@@ -342,6 +398,8 @@ export interface StagedVerdict {
   relation: string;
   resolution: string;
   status: string;
+  /** Human's decline reason (D102); null while pending or when accepted. */
+  reviewReason: string | null;
   createdAt: string;
 }
 
@@ -358,6 +416,7 @@ type VerdictRow = {
   relation: string;
   resolution: string;
   status: string;
+  review_reason: string | null;
   created_at: string;
 };
 
@@ -375,6 +434,7 @@ function rowToStaged(r: VerdictRow): StagedVerdict {
     relation: r.relation,
     resolution: r.resolution,
     status: r.status,
+    reviewReason: r.review_reason,
     createdAt: r.created_at,
   };
 }
@@ -457,4 +517,130 @@ export function listStagedVerdicts(scopeKey: string): StagedVerdict[] {
     )
     .all(scopeKey) as VerdictRow[];
   return rows.map(rowToStaged);
+}
+
+// ---------------------------------------------------------------------------
+// Verdict review (llm-half §4/§8, D102) — the human is the only writer
+// of semantic edges, through `graph review`.
+// ---------------------------------------------------------------------------
+
+/** One staged verdict by queue id (any status), or undefined. */
+export function getStagedVerdict(scopeKey: string, id: string): StagedVerdict | undefined {
+  ensureSchema();
+  const row = db()
+    .prepare(`SELECT * FROM graph_verdict_queue WHERE scope_key = ? AND id = ?`)
+    .get(scopeKey, id) as VerdictRow | undefined;
+  return row ? rowToStaged(row) : undefined;
+}
+
+/**
+ * Unordered pair keys for every verdict ever staged in this scope
+ * (pending or decided). Candidate generation excludes them: a pending
+ * pair is already under review, and a declined pair was already refused
+ * by a human — re-proposing it on every run would nag. The agent can
+ * still stage a fresh verdict directly with `graph verdict`.
+ */
+export function listVerdictQueuePairKeys(scopeKey: string): Set<string> {
+  ensureSchema();
+  const rows = db()
+    .prepare(`SELECT from_id, to_id FROM graph_verdict_queue WHERE scope_key = ?`)
+    .all(scopeKey) as Array<{ from_id: string; to_id: string }>;
+  return new Set(rows.map((r) => candidatePairKey(r.from_id, r.to_id)));
+}
+
+export interface ReviewResult {
+  ok: boolean;
+  reason: string;
+  verdict?: StagedVerdict;
+  /** The edge written by an accept (INFERRED / high / semantic). */
+  edge?: GraphEdge;
+}
+
+/**
+ * Accept a staged verdict: the edge enters the graph. Only a human
+ * accept promotes an edge to `high` — the staged row's capped `medium`
+ * is the model's ceiling, never the accepted confidence (D97 §4).
+ * The verdict is re-checked against fresh nodes first: an endpoint
+ * superseded or retracted since staging no longer satisfies rule 1,
+ * so the accept refuses and the row stays pending for an explicit
+ * decline. Idempotent: accepting an already-accepted row reports it,
+ * it does not write a second edge (the edge PK + INSERT OR IGNORE
+ * agree). Callers refresh the graph after a successful accept so the
+ * stored edge count stays current.
+ */
+export function acceptStagedVerdict(
+  scopeKey: string,
+  id: string,
+  nodes: GraphNode[],
+): ReviewResult {
+  ensureSchema();
+  const row = db()
+    .prepare(`SELECT * FROM graph_verdict_queue WHERE scope_key = ? AND id = ?`)
+    .get(scopeKey, id) as VerdictRow | undefined;
+  if (!row) return { ok: false, reason: `no staged verdict ${id} in this scope` };
+  if (row.status !== "pending") {
+    return { ok: false, reason: `verdict ${id} is already ${row.status}` };
+  }
+  const verdict: SemanticVerdict = {
+    from: row.from_id,
+    to: row.to_id,
+    type: row.edge_type as SemanticVerdict["type"],
+    spanFrom: row.span_from,
+    spanTo: row.span_to,
+    relation: row.relation,
+    resolution: row.resolution as SemanticVerdict["resolution"],
+    modelConfidence: row.model_confidence ?? undefined,
+  };
+  const check = checkAdmissibility(verdict, nodes);
+  if (!check.admissible) {
+    return { ok: false, reason: `no longer admissible: ${check.reason}` };
+  }
+  const edge: GraphEdge = {
+    from: row.from_id,
+    to: row.to_id,
+    type: row.edge_type as GraphEdge["type"],
+    provenance: "INFERRED",
+    confidence: "high",
+    via: `verdict:${row.id}`,
+    semantic: true,
+  };
+  db()
+    .prepare(
+      `INSERT OR IGNORE INTO graph_edges
+       (scope_key, from_id, to_id, edge_type, provenance, confidence, via, semantic)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+    )
+    .run(scopeKey, edge.from, edge.to, edge.type, edge.provenance, edge.confidence, edge.via);
+  db().prepare(`UPDATE graph_verdict_queue SET status = 'accepted' WHERE id = ?`).run(id);
+  return { ok: true, reason: "accepted", verdict: rowToStaged({ ...row, status: "accepted" }), edge };
+}
+
+/**
+ * Decline a staged verdict: drop with the reason, counted. The row is
+ * kept (status + reason) as the audit trail — declining deletes
+ * nothing, and a later fresh verdict on the same pair can still be
+ * staged. Idempotent: declining an already-decided row reports it.
+ */
+export function declineStagedVerdict(
+  scopeKey: string,
+  id: string,
+  reason?: string,
+): ReviewResult {
+  ensureSchema();
+  const row = db()
+    .prepare(`SELECT * FROM graph_verdict_queue WHERE scope_key = ? AND id = ?`)
+    .get(scopeKey, id) as VerdictRow | undefined;
+  if (!row) return { ok: false, reason: `no staged verdict ${id} in this scope` };
+  if (row.status !== "pending") {
+    return { ok: false, reason: `verdict ${id} is already ${row.status}` };
+  }
+  const reviewReason = reason && reason.trim() ? reason.trim() : "declined by human review";
+  db()
+    .prepare(`UPDATE graph_verdict_queue SET status = 'declined', review_reason = ? WHERE id = ?`)
+    .run(reviewReason, id);
+  return {
+    ok: true,
+    reason: reviewReason,
+    verdict: rowToStaged({ ...row, status: "declined", review_reason: reviewReason }),
+  };
 }

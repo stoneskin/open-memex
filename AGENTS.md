@@ -43,6 +43,8 @@ npm run cli -- wstate [--clear]                                 # show/clear the
 npm run cli -- graph build | outline | neighbours <id> | path <a> <b> | lint   # D91 structural graph (project scope only; no --scope)
 npm run cli -- graph verdict --from <id> --to <id> --type supports|contradicts --span-from "..." --span-to "..." --relation "..." [--resolution unresolved|superseded-by] [--model-confidence <value>] [--json]   # D97: stage one semantic-edge verdict after the admissibility check (llm-half §4); --resolution defaults to unresolved, superseded-by is always dropped, never staged
 npm run cli -- graph verdicts [--json]   # D97: list staged verdicts awaiting human review
+npm run cli -- graph semantic [--limit N] [--json]   # D102: propose candidate pairs for semantic edges (llm-half §4): rank 1 shared canonical_ref / rare tag, rank 2 overlap ≥ 0.8, cap 20 per run (config graphSemanticCap); lists only, nothing staged
+npm run cli -- graph review --accept <id> | --decline <id> [--reason "..."] [--json]   # D102: human review of one staged verdict (llm-half §8): accept re-checks admissibility on fresh nodes, then writes the edge INFERRED/high/semantic=1; decline drops it with the reason; both idempotent
 npm run cli -- pull                                          # fetch + fast-forward only (explicit; diverged = clean failure, never force-merge)
 npm run cli -- push                                          # push current branch to remote (explicit only; open-memex never auto-pushes)
 npm run cli -- export [--scope project|personal|both] [--all] [-o <file>]  # portable .tar.gz bundle (markdown + manifest); private excluded unless --all

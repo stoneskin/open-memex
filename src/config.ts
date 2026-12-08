@@ -32,6 +32,13 @@ export interface MyOMemoryConfig {
   graphOutline: boolean;
   graphOutlineLines: number;
   /**
+   * D102 (llm-half §4): candidate cap per `graph semantic` run. The cap
+   * is the throttle that keeps the judgment budget (agent turns, human
+   * review) proportional to the corpus, not to its square; `--limit`
+   * overrides it for one run.
+   */
+  graphSemanticCap: number;
+  /**
    * D79 (first slice): reorder near-tied BM25 hits by D77 reuse_rate. Off by
    * default — the counters start empty on a new install, and the loop is
    * only worth trusting once explicit useful signals exist. Flat key, so
@@ -81,6 +88,7 @@ export const DEFAULT_CONFIG: MyOMemoryConfig = {
   workingStateTtlDays: 7,
   graphOutline: true,
   graphOutlineLines: 10,
+  graphSemanticCap: 20,
   feedbackWeighting: false,
   crossLingualRerank: false,
   embeddingModel: "Xenova/paraphrase-multilingual-MiniLM-L12-v2",

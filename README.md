@@ -1045,6 +1045,8 @@ open-memex graph build  # rebuild the knowledge graph (structural edges only; ru
 open-memex graph lint   # orphans, dangling edges, near-duplicate pairs (reports only)
 open-memex graph verdict --from <id> --to <id> --type supports|contradicts --span-from "..." --span-to "..." --relation "..." [--resolution unresolved|superseded-by] [--model-confidence <value>] [--json]  # stage one semantic-edge verdict (admissibility-checked; D97)
 open-memex graph verdicts  # list staged verdicts awaiting human review
+open-memex graph semantic [--limit N] [--json]  # propose candidate pairs for semantic edges (D102): rank 1 shared canonical_ref / rare tag, rank 2 lexical overlap ≥ 0.8; cap 20 per run (config graphSemanticCap); lists only, nothing staged
+open-memex graph review --accept <id> | --decline <id> [--reason "..."] [--json]  # human review of one staged verdict (D102): accept writes the edge INFERRED/high/semantic=1 (survives rebuilds); decline drops it with the reason; both idempotent
 open-memex zones [--query "..."]   # three-tier zones, observation-only (D101): distribution per scope, useful-interval histogram, staging recall@5, review queue, consolidation proposals — computed, NOT injected; first-turn injection is unchanged
 open-memex zones pin <id...>       # pin: Hot resident by human intent, stored in frontmatter (survives rebuilds)
 open-memex zones unpin <id...>     # unpin: back to evidence-earned residence
@@ -1101,6 +1103,8 @@ open-memex graph path <a> <b>          # shortest hop chain, with receipts
 open-memex graph lint [--json]         # orphans, dangling edges, near-stale pairs
 open-memex graph verdict --from <id> --to <id> --type supports|contradicts --span-from "..." --span-to "..." --relation "..." [--resolution unresolved|superseded-by] [--model-confidence <value>] [--json]  # stage one semantic-edge verdict (admissibility-checked)
 open-memex graph verdicts [--json]     # list staged verdicts awaiting human review
+open-memex graph semantic [--limit N] [--json]   # propose candidate pairs for semantic edges (D102): rank 1 shared canonical_ref / rare tag, rank 2 overlap ≥ 0.8; cap 20 per run
+open-memex graph review --accept <id> | --decline <id> [--reason "..."] [--json]   # human review of one staged verdict (D102): accept writes the edge INFERRED/high (survives rebuilds); decline drops it with the reason
 ```
 
 `lint` reports only — nothing is auto-resolved; a human decides. The same report

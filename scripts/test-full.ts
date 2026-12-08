@@ -1199,6 +1199,189 @@ console.log("== D101 zones v1 (observation-only) ==");
   ok("sync-status shows the zones block", /Zones \(D101/.test(r.out) && /computed — NOT injected/.test(r.out));
 }
 
+// ---------- D102: LLM half, second slice ----------
+console.log("== D102 LLM half, second slice: candidates + semantic column + review ==");
+{
+  const semProj = mkproj("semproj");
+  const sA = addMem(["Use the staging queue for every deploy."], semProj);
+  const sB = addMem(["Never route deploys through the staging queue."], semProj);
+  const sC = addMem(["Deploy is ci-gated: the pipeline must pass before any production push."], semProj);
+  const sD = addMem(["Deploy is ci-gated: the pipeline must pass before any production push to staging."], semProj);
+  const sE = addMem(["The office plants need watering on Fridays."], semProj);
+  ok("semantic seeds have ids", [sA, sB, sC, sD, sE].every((id) => id.length === 26));
+
+  // canonical_ref is not a CLI add flag — set it on the files directly
+  // (injection-check pattern) and reindex.
+  const memRoot = path.join(TESTENV.MY_O_MEMORY_HOME as string, "memories");
+  const findFile = (id: string): string => {
+    let found = "";
+    const walk = (d: string) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (e.name === id + ".md") found = p;
+      }
+    };
+    walk(memRoot);
+    return found;
+  };
+  for (const id of [sA, sB]) {
+    const f = findFile(id);
+    ok(`canonical_ref seed file found for ${id}`, f.length > 0);
+    const raw = fs.readFileSync(f, "utf8");
+    ok(`seed file for ${id} has a type line to attach to`, /^type: .*$/m.test(raw));
+    fs.writeFileSync(f, raw.replace(/^type: .*$/m, "$&\ncanonical_ref: docs/design/pingpilot.md"), "utf8");
+  }
+  r = cli(["reindex"], semProj);
+  ok("reindex picks up the canonical_ref frontmatter", r.code === 0, (r.err || r.out).slice(0, 200));
+  {
+    const D = createRequire(import.meta.url)("better-sqlite3");
+    const conn = new D(dbPath);
+    const refRow = conn.prepare("SELECT canonical_ref FROM memories WHERE id = ?").get(sA) as { canonical_ref: string } | undefined;
+    ok("index row carries canonical_ref", refRow?.canonical_ref === "docs/design/pingpilot.md", `canonical_ref=${refRow?.canonical_ref}`);
+    conn.close();
+  }
+
+  // Schema migration (D102): stores built before this slice have
+  // graph_edges without `semantic` and a queue without `review_reason`.
+  // Simulate the old shape by dropping both columns, then run a graph
+  // command and check the migration re-adds them.
+  {
+    const D = createRequire(import.meta.url)("better-sqlite3");
+    const conn = new D(dbPath);
+    const cols = (t: string) => (conn.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map((c) => c.name);
+    ok("migration pre-check: new columns exist on a fresh store", cols("graph_edges").includes("semantic") && cols("graph_verdict_queue").includes("review_reason"));
+    if (cols("graph_edges").includes("semantic")) conn.exec(`ALTER TABLE graph_edges DROP COLUMN semantic`);
+    if (cols("graph_verdict_queue").includes("review_reason")) conn.exec(`ALTER TABLE graph_verdict_queue DROP COLUMN review_reason`);
+    ok("migration pre-check: columns dropped", !cols("graph_edges").includes("semantic") && !cols("graph_verdict_queue").includes("review_reason"));
+    conn.close();
+  }
+  r = cli(["graph", "build"], semProj);
+  ok("migration: a graph command re-adds both columns", r.code === 0 && /5 memories, 0 edges/.test(r.out), (r.err || r.out).slice(0, 200));
+  {
+    const D = createRequire(import.meta.url)("better-sqlite3");
+    const conn = new D(dbPath);
+    const cols = (t: string) => (conn.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map((c) => c.name);
+    ok("migration post-check: semantic + review_reason exist", cols("graph_edges").includes("semantic") && cols("graph_verdict_queue").includes("review_reason"));
+    conn.close();
+  }
+
+  // Candidate generation: the canonical-ref pair first, the overlap
+  // pair second, the orphan nowhere; cap recorded in the report.
+  r = cli(["graph", "semantic"], semProj);
+  ok("semantic lists the canonical-ref pair first, overlap second",
+    r.code === 0 && r.out.includes(sA) && r.out.includes(sB) && r.out.includes(sC) && r.out.includes(sD) &&
+      !r.out.includes(sE) && /canonical-ref:docs\/design\/pingpilot\.md/.test(r.out) && /overlap:0\.85/.test(r.out) &&
+      /2 of 2 pairs \(cap 20\)/.test(r.out),
+    r.out.slice(0, 400));
+  ok("semantic ranks canonical-ref before overlap",
+    r.out.indexOf(sA) < r.out.indexOf(sC), r.out.slice(0, 300));
+  r = cli(["graph", "semantic", "--limit", "1", "--json"], semProj);
+  const semJson = JSON.parse(r.out) as { shown: number; total: number; overflow: number; cap: number; candidates: Array<{ reason: string }> };
+  ok("semantic --limit caps the run and records the overflow",
+    semJson.shown === 1 && semJson.total === 2 && semJson.overflow === 1 && semJson.cap === 1 &&
+      semJson.candidates[0]!.reason === "canonical-ref",
+    r.out.slice(0, 200));
+
+  // Stage the A→B verdict through the existing ingress, then review it.
+  r = cli(["graph", "verdict", "--from", sA, "--to", sB, "--type", "supports",
+    "--span-from", "Use the staging queue for every deploy",
+    "--span-to", "Never route deploys through the staging queue",
+    "--relation", "\"Use the staging queue for every deploy\" supports \"Never route deploys through the staging queue\" because the first states the rule the second applies."], semProj);
+  const qid = (r.out.match(/verdict staged: ([A-Z0-9]{26})/) ?? [])[1] ?? "";
+  ok("verdict stages the candidate pair", qid.length === 26, r.out.slice(0, 200));
+  r = cli(["graph", "verdicts"], semProj);
+  ok("verdicts lists the staged verdict as pending", r.out.includes(qid) && /pending/.test(r.out), r.out.slice(0, 200));
+
+  // Under review, the pair leaves the candidate pool.
+  r = cli(["graph", "semantic"], semProj);
+  ok("a pair under review is no longer a candidate",
+    /1 of 1 pairs/.test(r.out) && !r.out.includes(sA) && r.out.includes(sC), r.out.slice(0, 300));
+
+  // Accept: the edge enters the graph as INFERRED/high, semantic = 1.
+  r = cli(["graph", "review", "--accept", qid], semProj);
+  ok("review --accept writes the edge at high", r.code === 0 && /accepted:/.test(r.out) && /\/high-->/.test(r.out), r.out.slice(0, 200));
+  {
+    const D = createRequire(import.meta.url)("better-sqlite3");
+    const conn = new D(dbPath);
+    const edge = conn.prepare("SELECT semantic, confidence FROM graph_edges WHERE from_id = ? AND to_id = ? AND edge_type = 'supports'").get(sA, sB) as { semantic: number; confidence: string } | undefined;
+    ok("accepted edge is stored semantic with high confidence", edge?.semantic === 1 && edge?.confidence === "high", JSON.stringify(edge));
+    const q = conn.prepare("SELECT status FROM graph_verdict_queue WHERE id = ?").get(qid) as { status: string } | undefined;
+    ok("queue row is accepted", q?.status === "accepted", `status=${q?.status}`);
+    conn.close();
+  }
+  r = cli(["graph", "neighbours", sA], semProj);
+  ok("neighbours shows the accepted semantic edge",
+    r.out.includes(sB) && /supports INFERRED\/high \(verdict:/.test(r.out), r.out.slice(0, 300));
+
+  // Preservation (§8): a rebuild keeps the accepted edge.
+  r = cli(["graph", "build"], semProj);
+  ok("rebuild keeps the semantic edge", /1 edges/.test(r.out), r.out.slice(0, 200));
+  r = cli(["graph", "neighbours", sA], semProj);
+  ok("neighbours still shows the edge after rebuild",
+    r.out.includes(sB) && /supports INFERRED\/high/.test(r.out), r.out.slice(0, 300));
+
+  // Idempotent accept: no second edge, honest refusal.
+  r = cli(["graph", "review", "--accept", qid], semProj);
+  ok("accepting twice refuses as already accepted", r.code !== 0 && /already accepted/.test(r.out + r.err), (r.out + r.err).slice(0, 200));
+  r = cli(["graph", "neighbours", sA], semProj);
+  ok("no duplicate edge after the second accept",
+    (r.out.match(/supports INFERRED\/high/g) ?? []).length === 1, r.out.slice(0, 300));
+
+  // Decline: drop with the reason, counted; the queue empties.
+  r = cli(["graph", "verdict", "--from", sC, "--to", sD, "--type", "supports",
+    "--span-from", "Deploy is ci-gated",
+    "--span-to", "before any production push",
+    "--relation", "\"Deploy is ci-gated\" supports \"before any production push\" because the first states the gate the second applies."], semProj);
+  const qid2 = (r.out.match(/verdict staged: ([A-Z0-9]{26})/) ?? [])[1] ?? "";
+  ok("second verdict stages", qid2.length === 26, r.out.slice(0, 200));
+  r = cli(["graph", "review", "--decline", qid2, "--reason", "spans too weak to judge"], semProj);
+  ok("review --decline drops with the reason", r.code === 0 && /declined:/.test(r.out) && /spans too weak to judge/.test(r.out), r.out.slice(0, 200));
+  {
+    const D = createRequire(import.meta.url)("better-sqlite3");
+    const conn = new D(dbPath);
+    const q = conn.prepare("SELECT status, review_reason FROM graph_verdict_queue WHERE id = ?").get(qid2) as { status: string; review_reason: string } | undefined;
+    ok("decline is recorded with its reason", q?.status === "declined" && q?.review_reason === "spans too weak to judge", JSON.stringify(q));
+    const edge = conn.prepare("SELECT COUNT(*) AS n FROM graph_edges WHERE from_id = ? AND to_id = ? AND edge_type = 'supports'").get(sC, sD) as { n: number };
+    ok("a declined verdict writes no edge", edge.n === 0, `n=${edge.n}`);
+    conn.close();
+  }
+  r = cli(["graph", "verdicts"], semProj);
+  ok("verdicts is empty after the decline", /no staged verdicts/.test(r.out), r.out.slice(0, 200));
+  r = cli(["graph", "neighbours", sC], semProj);
+  ok("no semantic edge for the declined pair", !/supports INFERRED\/high/.test(r.out), r.out.slice(0, 300));
+
+  // Review usage errors are honest failures.
+  r = cli(["graph", "review"], semProj);
+  ok("review with no flags fails with usage", r.code !== 0 && /usage: open-memex graph review/.test(r.out + r.err), (r.out + r.err).slice(0, 200));
+  r = cli(["graph", "review", "--decline", "01NOPE00000000000000000000"], semProj);
+  ok("review of an unknown id fails", r.code !== 0 && /no staged verdict/.test(r.out + r.err), (r.out + r.err).slice(0, 200));
+
+  // Preservation drop rule (§8): superseding an endpoint drops its edges.
+  const sup = cli(["supersede", sB, "Never route deploys through the staging queue — use the canary lane instead."], semProj);
+  ok("supersede of the edge endpoint returns a new id", /superseded/.test(sup.out), sup.out.slice(0, 200));
+  r = cli(["graph", "build"], semProj);
+  ok("rebuild after the supersede runs", r.code === 0, (r.err || r.out).slice(0, 200));
+  {
+    const D = createRequire(import.meta.url)("better-sqlite3");
+    const conn = new D(dbPath);
+    const n = conn.prepare("SELECT COUNT(*) AS n FROM graph_edges WHERE semantic = 1").get() as { n: number };
+    ok("no semantic edge survives a superseded endpoint", n.n === 0, `n=${n.n}`);
+    conn.close();
+  }
+  r = cli(["graph", "neighbours", sA], semProj);
+  ok("neighbours no longer shows the dropped edge", !/supports INFERRED\/high/.test(r.out), r.out.slice(0, 300));
+
+  // After the supersede, the old pair is gone — but the new memory B'
+  // inherited B's canonical_ref, so A–B' is a fresh, undecided rank-1
+  // pair. The old ids are all out of the pool.
+  r = cli(["graph", "semantic"], semProj);
+  ok("semantic proposes only the fresh A–B' pair after the supersede",
+    /1 of 1 pairs/.test(r.out) && r.out.includes(sA) && !r.out.includes(sB) &&
+      !r.out.includes(sC) && !r.out.includes(sD) && /canonical-ref:docs\/design\/pingpilot\.md/.test(r.out),
+    r.out.slice(0, 300));
+}
+
 console.log("\n================ SUMMARY ================");
 console.log(`pass: ${pass}, fail: ${fail}`);
 if (failures.length) { console.log("failed tests:"); for (const f of failures) console.log("  - " + f); }

@@ -67,6 +67,8 @@ import {
   type ZoneInput,
 } from "../src/zones/policy.ts";
 import { formatZoneReport, type ZoneReportData } from "../src/zones/report.ts";
+import { findSemanticCandidates, candidatePairKey, CANDIDATE_CAP_DEFAULT } from "../src/graph/candidates.ts";
+import type { GraphNode, GraphEdge } from "../src/graph/extract.ts";
 
 console.log("== jsonc parsing + config invariants (P0) ==");
 {
@@ -1727,6 +1729,129 @@ console.log("  == LLM half: admissibility check + verdict ingress (canned verdic
     !looksLikeEdgeVerdict(JSON.stringify({ from: v0.from, to: v0.to, type: "supports" })));
   ok("refusal: a non-verdict edge type in JSON is not an edge verdict",
     !looksLikeEdgeVerdict(JSON.stringify({ ...v0, type: "relates-to" })));
+}
+
+console.log("  == LLM half, second slice: candidate generation (pure) ==");
+{
+  // §4: deterministic candidates, ranked (canonical-ref / rare-tag
+  // first, lexical overlap second), capped per run. No model, no DB —
+  // the caller passes the stored edges and the queue pairs to exclude.
+  const cid = (n: number) => `02${String(n).padStart(24, "0")}`;
+  const cnode = (id: string, body: string, over: Partial<GraphNode> = {}): GraphNode => ({
+    id,
+    status: "active",
+    type: "fact",
+    tags: [],
+    body,
+    supersedes: null,
+    derived_from: null,
+    ...over,
+  });
+  const noEdge: GraphEdge[] = [];
+  const none = new Set<string>();
+
+  // §7's no-shared-wording contradiction pair: "Use X" vs "Never use X"
+  // shares no wording (overlap ≈ 0.27), so overlap alone misses it —
+  // the shared canonical_ref is what proposes it, rank first.
+  const refA = cnode(cid(1), "Use the staging queue for every deploy.", { canonicalRef: "docs/design/pingpilot.md" });
+  const refB = cnode(cid(2), "Never route deploys through the staging queue.", { canonicalRef: "docs/design/pingpilot.md" });
+  const refR = findSemanticCandidates([refA, refB], noEdge, none, CANDIDATE_CAP_DEFAULT);
+  ok("candidates: a no-shared-wording pair sharing a canonical_ref is proposed first",
+    refR.total === 1 && refR.candidates[0]!.reason === "canonical-ref" &&
+      refR.candidates[0]!.detail === "canonical-ref:docs/design/pingpilot.md",
+    JSON.stringify(refR));
+
+  // A shared rare tag (carried by ≤ 3 active memories) proposes rank 1.
+  const tagA = cnode(cid(3), "The oncall runbook lives in the team wiki.", { tags: ["SHRTEC-14741"] });
+  const tagB = cnode(cid(4), "PagerDuty routes the midnight page to whoever is on call.", { tags: ["SHRTEC-14741"] });
+  const tagR = findSemanticCandidates([tagA, tagB], noEdge, none, CANDIDATE_CAP_DEFAULT);
+  ok("candidates: a pair sharing a rare tag is proposed first",
+    tagR.total === 1 && tagR.candidates[0]!.reason === "rare-tag" &&
+      tagR.candidates[0]!.detail === "rare-tag:SHRTEC-14741",
+    JSON.stringify(tagR));
+
+  // A common tag (4+ memories) is shared vocabulary, not a rare link.
+  const commonBodies = [
+    "The office wifi password rotates on the first Monday.",
+    "Lunch orders go through the team channel by eleven.",
+    "Parking validation lives at the front desk drawer.",
+    "The printer on floor two needs toner every month.",
+  ];
+  const common = commonBodies.map((body, i) =>
+    cnode(cid(5 + i), body, { tags: ["deploy"] }));
+  ok("candidates: a tag on 4+ memories proposes nothing by itself",
+    findSemanticCandidates(common, noEdge, none, CANDIDATE_CAP_DEFAULT).total === 0);
+
+  // The `keyword` provenance tag never links memories (D100).
+  const kwA = cnode(cid(9), "First keyword capture about the office wifi.", { tags: ["keyword"] });
+  const kwB = cnode(cid(10), "Second keyword capture about the lunch menu.", { tags: ["keyword"] });
+  ok("candidates: a shared keyword tag proposes nothing",
+    findSemanticCandidates([kwA, kwB], noEdge, none, CANDIDATE_CAP_DEFAULT).total === 0);
+
+  // High lexical overlap (≥ 0.8) proposes rank 2.
+  const ovA = cnode(cid(11), "Deploy is ci-gated: the pipeline must pass before any production push.");
+  const ovB = cnode(cid(12), "Deploy is ci-gated: the pipeline must pass before any production push to staging.");
+  const ovR = findSemanticCandidates([ovA, ovB], noEdge, none, CANDIDATE_CAP_DEFAULT);
+  ok("candidates: a high-overlap pair is proposed second",
+    ovR.total === 1 && ovR.candidates[0]!.reason === "overlap" &&
+      (ovR.candidates[0]!.overlap ?? 0) >= 0.8,
+    JSON.stringify(ovR));
+  // Rank 1 wins when a pair qualifies for both.
+  const bothR = findSemanticCandidates(
+    [cnode(ovA.id, ovA.body, { canonicalRef: "docs/design/pingpilot.md" }), cnode(ovB.id, ovB.body, { canonicalRef: "docs/design/pingpilot.md" })],
+    noEdge, none, CANDIDATE_CAP_DEFAULT,
+  );
+  ok("candidates: a pair qualifying for both ranks reports the rank-1 reason",
+    bothR.total === 1 && bothR.candidates[0]!.reason === "canonical-ref");
+
+  // A pair already sharing an edge needs no proposal.
+  const edgeR = findSemanticCandidates(
+    [ovA, ovB],
+    [{ from: ovA.id, to: ovB.id, type: "relates-to", provenance: "INFERRED", confidence: "low", via: "shared-tag:deploy" }],
+    none, CANDIDATE_CAP_DEFAULT,
+  );
+  ok("candidates: a pair already sharing an edge is excluded", edgeR.total === 0);
+
+  // A pair on one supersede chain is already linked — no proposal.
+  const chA = cnode(cid(13), "Deploy is ci-gated: the pipeline must pass before any production push.", { supersedes: cid(14) });
+  const chB = cnode(cid(14), "Deploy is ci-gated: the pipeline must pass before any production push to staging.");
+  ok("candidates: a pair on one supersede chain is excluded",
+    findSemanticCandidates([chA, chB], noEdge, none, CANDIDATE_CAP_DEFAULT).total === 0);
+
+  // Only active memories are candidates (the check requires active endpoints).
+  const dead = cnode(cid(15), "Use the staging queue for every deploy.", { status: "superseded", canonicalRef: "docs/design/pingpilot.md" });
+  ok("candidates: a non-active endpoint is excluded",
+    findSemanticCandidates([dead, refB], noEdge, none, CANDIDATE_CAP_DEFAULT).total === 0);
+
+  // Pending or declined queue rows exclude the pair (under review, or
+  // already refused by a human — re-proposing would nag).
+  ok("candidates: a pair under review is excluded",
+    findSemanticCandidates([refA, refB], noEdge, new Set([candidatePairKey(refA.id, refB.id)]), CANDIDATE_CAP_DEFAULT).total === 0);
+
+  // The cap: 8 nodes sharing one canonical_ref make 28 pairs; the
+  // default cap shows 20, the rest wait for the next run, in id order.
+  const capNodes = Array.from({ length: 8 }, (_, i) =>
+    cnode(cid(20 + i), `Cap corpus memory ${i} with its own unrelated body text here.`, { canonicalRef: "docs/design/cap.md" }));
+  const capR = findSemanticCandidates(capNodes, noEdge, none, CANDIDATE_CAP_DEFAULT);
+  ok("candidates: the default cap shows 20 of 28, overflow waits",
+    capR.total === 28 && capR.shown === 20 && capR.overflow === 8 && capR.cap === 20,
+    JSON.stringify({ total: capR.total, shown: capR.shown, overflow: capR.overflow }));
+  ok("candidates: ranking is deterministic (smallest pair first)",
+    capR.candidates[0]!.from === cid(20) && capR.candidates[0]!.to === cid(21));
+  const cap5 = findSemanticCandidates(capNodes, noEdge, none, 5);
+  ok("candidates: an explicit smaller cap is honored",
+    cap5.shown === 5 && cap5.overflow === 23);
+
+  // Rank order across classes: the canonical-ref pair lists first.
+  const mixed = findSemanticCandidates([ovB, refB, ovA, refA], noEdge, none, CANDIDATE_CAP_DEFAULT);
+  ok("candidates: rank-1 pairs list before rank-2 pairs",
+    mixed.total === 2 && mixed.candidates[0]!.reason === "canonical-ref" &&
+      mixed.candidates[1]!.reason === "overlap",
+    JSON.stringify(mixed.candidates.map((c) => c.reason)));
+
+  // Nothing qualifies: two unrelated memories, no shared ref/tag/overlap.
+  ok("candidates: unrelated memories produce no candidates",
+    findSemanticCandidates([kwA, tagA], noEdge, none, CANDIDATE_CAP_DEFAULT).total === 0);
 }
 
 console.log("  == D78 curation (deterministic tier) ==");

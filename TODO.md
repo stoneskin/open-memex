@@ -17,10 +17,11 @@ docs, not here.
 - [ ] D78/D95 — threshold learning pass over `curation_feedback` (data only
   today; the SIM §18 note has a candidate schema; D77 useful counts not
   consumed yet).
-- [ ] D88/D91/D97 — LLM-half remainder: candidate generation
+- [x] D88/D91/D97 — LLM-half remainder: candidate generation
   (`graph semantic`), `semantic` column on `graph_edges` + `refreshGraph`
   preservation rule, review-accept/decline of staged verdicts; wiki pages
-  deferred to v1.1.
+  deferred to v1.1. (D102, 0.13.0-alpha.4; missing-page proposals + wiki
+  pages still open.)
 - [ ] D92 — auto zombie demote/eviction.
 - [x] Zones — specs drafted 2026-11-26
   (`docs/design/three-tier-zones.md`), thinktank-reviewed, zones spec

@@ -24,8 +24,9 @@ docs, not here.
 - [ ] D92 — auto zombie demote/eviction.
 - [ ] Zones + auto-capture — specs drafted 2026-11-26
   (`docs/design/three-tier-zones.md`, `docs/design/auto-capture.md`),
-  thinktank-reviewed, awaiting Stone's review before building; zones Q8
-  promotion bar still undecided.
+  thinktank-reviewed, zones spec reviewed and Q1–Q8 all decided
+  2026-12-07 per the spec's recommendations; build unblocked
+  (observation-only v1 first).
 - [ ] Retrieval-eval fixture — project-scope tier.
 - [ ] Cross-agent study.
 - [ ] Injection-cost discipline (on-demand loading).

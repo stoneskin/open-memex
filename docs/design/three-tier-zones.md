@@ -4,7 +4,7 @@
 corrections (Hot's two layers; the zones stay three), then per the thinktank
 review 2026-11-26 (standard tier, $0.11, judge picked grok), then per
 Stone's correction that the working set persists per project, not per task.
-Awaiting Stone's review. Spec-first per V2-DESIGN §18 (6): the promotion/demotion
+Reviewed and approved by Stone 2026-12-07 (Q1–Q8 all decided per the spec's recommendations). Spec-first per V2-DESIGN §18 (6): the promotion/demotion
 policy is decided here; the build follows. This spec changes no code and no
 protocol field. When built, it gets a `D<n>` decision entry in
 `docs/design/decisions.md` and the §18 (6) status line moves in the same PR.
@@ -12,6 +12,8 @@ protocol field. When built, it gets a `D<n>` decision entry in
 *Update 2026-12-06: §11 added (short-term vs long-term durability axis,
 Stone: only long-term memory has value — it becomes Knowledge); D99 records
 the decision. Still awaiting Stone's review.*
+
+*Update 2026-12-07: Q1–Q8 all decided per the spec's recommendations (Stone); spec approved, build unblocked (observation-only v1 first, §8).*
 
 > Source: V2-DESIGN §18 "Three-tier memory zones" (Stone 2026-10-18, from
 > Westenberg "I Deleted My Second Brain" + his own reflection). The hard part
@@ -280,37 +282,37 @@ the resident layer confirming no junk was promoted.
 ## 9. Open questions (for Stone)
 
 - **Q1 — Entry zone.** New memories land in Warm by default; Hot is
-  earned. *Recommendation: yes. The only exception is an explicit pin.*
+  earned. *Decided 2026-12-07 (Stone): yes. The only exception is an explicit pin.*
 - **Q2 — Hot's bound.** Token budget (≈500 tokens, today's injection
   size), shared by resident layer and working set within one scope — with
   project and personal scopes budgeted separately — rather than a count.
-  *Recommendation: budget. Cost is what Hot actually consumes.*
+  *Decided 2026-12-07 (Stone): budget. Cost is what Hot actually consumes.*
 - **Q3 — Demotion clock.** The resident silence clock is removed (a quiet
   resident is stable, not stale — §5). What remains is the Warm → Cold
   decay window: no `useful` within the window → Cold, with
   retrieval-without-utility not resetting the clock.
-  *Recommendation: initial placeholder 180 days; calibrate from the
+  *Decided 2026-12-07 (Stone): initial placeholder 180 days; calibrate from the
   observation-phase histogram (80th percentile of successful re-use)
   before the injection flip — do not hard-code it.*
 - **Q4 — Warm → Cold: rule or human?** The rule proposes; a human
   confirms via the review queue — or the rule applies directly?
-  *Recommendation: rule proposes, human confirms in v1. "Forget on
+  *Decided 2026-12-07 (Stone): rule proposes, human confirms in v1. "Forget on
   purpose" wants a human in the loop until the rule has earned trust.*
 - **Q5 — Pins: frontmatter field or index-only?** A human pin is user
   intent, and intent usually deserves durability (frontmatter survives a
   rebuild; index-only does not). But it would be the first zone-related
-  frontmatter field. *Recommendation: decide at build time between
+  frontmatter field. *Decided 2026-12-07 (Stone): decide at build time between
   frontmatter and a dedicated store — but index-only does not satisfy the
   durability requirement (§5): a pin must survive a rebuild.*
 - **Q6 — Injection flip timing.** Observation-only first (§8), flip later
-  — or flip in the same build? *Recommendation: observation first. The
+  — or flip in the same build? *Decided 2026-12-07 (Stone): observation first. The
   cost of a wrong Hot is every session; the cost of waiting is one
   `sync-status` line.*
 - **Q7 — What is "the current work" for staging?** The working set needs
   a task representation to retrieve against. Minimal v1 answer: the
   project scope key (already known at session start) — staging is
   per-project. Richer later: open files, the first user message, the
-  working-state note. *Recommendation: start with the scope key only —
+  working-state note. *Decided 2026-12-07 (Stone): start with the scope key only —
   and call it scope-relative staging, not task-relative. Task-relative
   staging needs a real query (the first user message, open files); the
   retrieval machinery already exists, so the upgrade path is adding query
@@ -318,10 +320,11 @@ the resident layer confirming no junk was promoted.
 - **Q8 — Promotion bar for long-term (Knowledge) status.** Reuse evidence
   (the §5 numbers: `useful ≥ 2`, or `reuse_rate ≥ 0.5` with
   `retrieved_count ≥ 5`) or the verified bar (generalises + verified +
-  meant to be shared, per Stone 2026-12-02)? *Recommendation: the verified
-  bar decides Knowledge status; reuse evidence decides residence (§5) and
-  candidacy for the consolidation pass. The pass proposes automatically;
-  confirmation is human (or D78-style batch confirm).*
+  meant to be shared, per Stone 2026-12-02)? *Decided 2026-12-07 (Stone):
+  the verified bar decides Knowledge status; reuse evidence decides
+  residence (§5) and candidacy for the consolidation pass. The pass
+  proposes automatically; confirmation is human (or D78-style batch
+  confirm).*
 
 ## 10. Acceptance (Given / When / Then)
 
@@ -438,11 +441,10 @@ a human decision, not an automatic one.
 
 On a periodic pass (the "Dreaming" step in the meow §18 note) the
 consolidation proposes promotions from short-term to long-term. The
-promotion bar is open question Q8: the candidate readings are reuse
-evidence (the §5 Hot-promotion numbers) and the verified bar
-(generalises + verified + meant to be shared, per Stone 2026-12-02).
-Recommendation: the verified bar decides Knowledge status; reuse evidence
-decides residence (§5) and candidacy for the pass. The pass is automatic
+promotion bar is decided (Q8, Stone 2026-12-07): the verified bar
+(generalises + verified + meant to be shared) decides Knowledge status;
+reuse evidence (the §5 Hot-promotion numbers) decides residence (§5) and
+candidacy for the pass. The pass is automatic
 in proposing; confirmation is human (or a D78-style batch confirm).
 Nothing auto-deletes — demotion and the delete queue follow §5, and a
 re-extracted / re-consolidated memory never counts as new independent

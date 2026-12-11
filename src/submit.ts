@@ -149,9 +149,15 @@ export interface SyncStatus {
   outboxHistory: number;
   inRepo: StatusEntry[]; // files in the repo dir (any review_state)
   uncommitted: StatusEntry[]; // repo files not yet committed (the untracked window)
+  /** D104: the configured repo memory dir (default `.ai/open-memex`). */
+  memoryDir: string;
+  /** D104: memory-shaped .md files under the repo dir that the index does
+      not know about — the index looks stale, `reindex` is the remedy. */
+  staleRepoFiles: number;
 }
 
-/** Files under .ai/open-memex that git sees as new/modified/untracked. */
+/** Files under the configured repo memory dir (`memoryDir`, default
+    `.ai/open-memex`) that git sees as new/modified/untracked. */
 function uncommittedRepoFiles(root: string, repoDir: string): Set<string> {
   const out = new Set<string>();
   try {
@@ -220,6 +226,22 @@ export function getSyncStatus(): SyncStatus {
       if (entry.gitState === "uncommitted") uncommittedList.push(entry);
     }
   }
+  // D104: repo files the index does not know about. A memory-shaped .md
+  // file (parses as a memory) under the repo dir whose path is not among
+  // this scope's indexed rows means the index is stale — e.g. the folder
+  // was moved after a `memoryDir` change without a reindex. Stray
+  // non-memory .md files do not count: `reindex` could not index them
+  // either, so hinting at them would send the user on a dead errand.
+  let staleRepoFiles = 0;
+  if (fs.existsSync(repoDir)) {
+    const indexedPaths = new Set(rows.map((r) => path.resolve(r.file_path)));
+    for (const name of fs.readdirSync(repoDir)) {
+      if (!name.endsWith(".md")) continue;
+      const fp = path.join(repoDir, name);
+      if (indexedPaths.has(path.resolve(fp))) continue;
+      if (readMemoryFile(fp)) staleRepoFiles++;
+    }
+  }
   return {
     scopeKey: scope.key,
     projectName: scope.projectName,
@@ -227,6 +249,8 @@ export function getSyncStatus(): SyncStatus {
     outboxHistory,
     inRepo,
     uncommitted: uncommittedList,
+    memoryDir: cfg.memoryDir,
+    staleRepoFiles,
   };
 }
 
@@ -274,7 +298,7 @@ export function formatSyncStatus(st: SyncStatus, opts: { cap?: number } = {}): s
   const byState = new Map<string, number>();
   for (const e of st.inRepo) byState.set(e.reviewState, (byState.get(e.reviewState) ?? 0) + 1);
   const breakdown = [...byState.entries()].map(([s, n]) => `${n} ${s}`).join(", ") || "none";
-  lines.push(`repo .ai/open-memex: ${st.inRepo.length} (${breakdown})`);
+  lines.push(`repo ${st.memoryDir}: ${st.inRepo.length} (${breakdown})`);
   for (const e of st.inRepo.slice(0, CAP)) {
     const u = e.gitState === "uncommitted" ? " (uncommitted)" : "";
     lines.push(`  ${e.id}  [${e.reviewState}]${u} ${e.title}`);
@@ -282,6 +306,13 @@ export function formatSyncStatus(st: SyncStatus, opts: { cap?: number } = {}): s
   if (st.inRepo.length > CAP) lines.push(more(st.inRepo.length - CAP));
   if (st.uncommitted.length > 0) {
     lines.push(`note: ${st.uncommitted.length} repo file(s) not yet committed — they ride with the working tree until you commit.`);
+  }
+  // D104: never silently report repo: 0 while memory-shaped files sit in
+  // the repo dir unindexed — the index is stale, `reindex` rebuilds it.
+  if (st.staleRepoFiles > 0) {
+    lines.push(
+      `note: ${st.staleRepoFiles} repo file(s) in ${st.memoryDir}/ are not in the index — the index looks stale, run \`open-memex reindex\`.`,
+    );
   }
   if (st.outbox.length > 0) {
     lines.push(`next: open-memex submit ${st.outbox.map((e) => e.id).join(" ")}`);
@@ -371,8 +402,9 @@ interface Validated {
 export function submitMemories(ids: string[], opts: SubmitOptions = {}): SubmitResult {
   if (ids.length === 0) fail("submit needs at least one memory id");
   const root = projectRoot();
-  // submit needs a git repo — the memories land in .ai/open-memex/ and are
-  // committed locally. Branch creation is never automatic (D36).
+  // submit needs a git repo — the memories land in the repo memory dir
+  // (`memoryDir`, default `.ai/open-memex/`) and are committed locally.
+  // Branch creation is never automatic (D36).
   git(root, ["rev-parse", "--git-dir"]);
 
   const scope = resolveProjectScope(root);
@@ -765,4 +797,159 @@ export function submitMemories(ids: string[], opts: SubmitOptions = {}): SubmitR
           : `${branchCmd}  # if you want a separate memory PR (else push ${branch} directly)\n  git push -u origin <new-branch> && ${ghPr}`,
     curation: curationReport,
   };
+}
+
+// ---------------------------------------------------------------------------
+// unsubmit (D104)
+// ---------------------------------------------------------------------------
+
+/**
+ * D104: is the repo copy already committed in git — i.e. does the team
+ * already hold a copy that only a removal commit will retract? The check
+ * is "does HEAD contain any file named `<id>.md`": the id is unique per
+ * memory, so any such file IS this memory (or a copy of it). A HEAD-tree
+ * check, not a pathspec-scoped status/log query: those see only the new,
+ * uncommitted side of a rename (a filtered `git status` reports a staged
+ * rename as `A `, and `git log --follow` cannot follow an uncommitted
+ * rename at all), so they miss staged renames, unstaged moves and
+ * copies. No HEAD (fresh repo) or no git repo at all means uncommitted.
+ */
+function isCommittedInGit(root: string, id: string): boolean {
+  try {
+    const out = git(root, ["ls-tree", "-r", "HEAD", "--name-only"]);
+    return out
+      .split("\n")
+      .some((l) => {
+        const t = l.trim();
+        return t === `${id}.md` || t.endsWith(`/${id}.md`);
+      });
+  } catch {
+    return false;
+  }
+}
+
+export interface UnsubmitResult {
+  id: string;
+  fromPath: string;
+  toPath: string;
+  reviewState: ReviewState;
+  /** True when the repo copy is already committed in git — the team still
+      has that copy until the removal is committed (and pushed). */
+  committedInGit: boolean;
+}
+
+/**
+ * D104: take one submitted memory back to the local outbox — the inverse
+ * of `submitMemories` for a single id. The file moves (copy + verify +
+ * delete, never a bare rename); the index row follows it to the outbox
+ * path; review_state and status are left exactly as they were (a proposed
+ * memory comes back proposed, not reset to draft); the move is appended
+ * to review_history (D29) and the graph is refreshed so neighbours/audit
+ * stay consistent. The supersede chain is untouched — the memory still
+ * exists, just relocated — so `audit` keeps reporting 0 broken chains.
+ *
+ * Refuses with a clear error and no partial move when: the id is unknown;
+ * the memory is not a project memory; it is already in the outbox; its
+ * repo file is missing from disk; it is not active; the repo file is
+ * mislabeled; or a file with the same name already sits in the outbox.
+ * No MCP tool: the MCP surface stays at 13 tools, CLI only.
+ */
+export function unsubmitMemory(id: string): UnsubmitResult {
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) fail(`"${id}": not a valid memory id`);
+  const root = projectRoot();
+  const scope = resolveProjectScope(root);
+  const cfg = loadConfig();
+  const outboxDir = memoriesDirPath(scope.key);
+
+  // 1. Validate everything first (all-or-nothing — nothing is written yet).
+  const row = db()
+    .prepare(`SELECT id, file_path, status, review_state, scope_key FROM memories WHERE id = ?`)
+    .get(id) as
+    | { id: string; file_path: string; status: string; review_state: string; scope_key: string }
+    | undefined;
+  if (!row) fail(`no memory with id "${id}".`);
+  if (row.scope_key !== scope.key)
+    fail(`only project-scope memories can be unsubmitted (memory "${id}" is ${row.scope_key}).`);
+  const inOutbox = !!row.file_path && row.file_path.startsWith(outboxDir + path.sep);
+  if (inOutbox) fail(`memory "${id}" is already in the outbox — nothing to unsubmit.`);
+  if (!row.file_path || !fs.existsSync(row.file_path))
+    fail(
+      `memory "${id}" has no file in the repo dir (${cfg.memoryDir}/) — it may have been deleted; run \`open-memex reindex\` to reconcile the index.`,
+    );
+  if (row.status !== "active")
+    fail(`memory "${id}" is ${row.status} — only active memories can be unsubmitted.`);
+  const mf = readMemoryFile(row.file_path);
+  if (!mf) fail(`memory "${id}": unreadable repo file at ${row.file_path}.`);
+  if (mf.fm.id !== id)
+    fail(`memory "${id}": repo file's frontmatter id is ${mf.fm.id} — not moving a mislabeled file.`);
+  const destPath = path.join(outboxDir, `${id}.md`);
+  if (fs.existsSync(destPath))
+    fail(`the outbox already has ${id}.md — move or rename it first, then retry.`);
+
+  // 2. Is the repo copy already committed? See `isCommittedInGit` for the
+  // yardstick: any `<id>.md` in HEAD counts, so staged renames, unstaged
+  // moves and copies all still warn.
+  const committedInGit = isCommittedInGit(root, id);
+
+  // 3. Copy + verify + delete — never a bare rename across the move
+  // (same pattern as submit step 6). The review_state stays as it is;
+  // the move itself is recorded in review_history (D29).
+  const now = msToRfc3339(Date.now());
+  const reviewState = (mf.fm.review_state ?? "draft") as ReviewState;
+  const fm: Frontmatter = {
+    ...mf.fm,
+    updated_at: now,
+    review_history: [
+      ...(mf.fm.review_history ?? []),
+      {
+        at: now,
+        by: currentAuthor(),
+        from: reviewState,
+        to: reviewState,
+        note: "unsubmitted back to outbox",
+      },
+    ],
+  };
+  atomicWriteTextSync(destPath, serialize(fm, mf.body));
+  const back = fs.readFileSync(destPath, "utf8");
+  const bParsed = parseMemory(back);
+  if (!bParsed || contentHash(bParsed.body) !== contentHash(mf.body)) {
+    try {
+      fs.unlinkSync(destPath);
+    } catch {
+      /* best effort — the error below is what matters */
+    }
+    fail(`${id}: verification failed after copy — repo copy kept at ${row.file_path}`);
+  }
+  // Same id, new home: ON CONFLICT(id) rewrites the row to the outbox path.
+  upsertFromFile({
+    fm: bParsed.fm,
+    body: bParsed.body,
+    filePath: destPath,
+    mtimeMs: fs.statSync(destPath).mtimeMs,
+  });
+  try {
+    fs.unlinkSync(row.file_path);
+  } catch (e) {
+    // D63 honesty: only ENOENT counts as deleted. Anything else leaves
+    // the repo file in place, so roll the outbox copy back too — a
+    // half-moved memory (two live copies, one id) is worse than none.
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+      try {
+        fs.unlinkSync(destPath);
+      } catch {
+        /* best effort */
+      }
+      // Re-point the index at the surviving repo copy.
+      upsertFromFile({
+        fm: bParsed.fm,
+        body: bParsed.body,
+        filePath: row.file_path,
+        mtimeMs: fs.statSync(row.file_path).mtimeMs,
+      });
+      fail(`${id}: could not remove the repo copy (${(e as NodeJS.ErrnoException).code ?? "error"}) — nothing was moved`);
+    }
+  }
+  refreshGraphQuiet(scope.key, cfg);
+  return { id, fromPath: row.file_path, toPath: destPath, reviewState, committedInGit };
 }

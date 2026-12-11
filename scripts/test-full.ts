@@ -1451,6 +1451,236 @@ console.log("== D102 LLM half, second slice: candidates + semantic column + revi
     r.out.slice(0, 300));
 }
 
+// ---------- 13. D104: memoryDir change / hard-coded dir / unsubmit ----------
+console.log("== D104: memoryDir + unsubmit ==");
+{
+  const HOME111 = path.join(T, "home111");
+  const DATA111 = path.join(T, "data111");
+  fs.mkdirSync(HOME111, { recursive: true });
+  const ENV111: NodeJS.ProcessEnv = { ...process.env, HOME: HOME111, OPEN_MEMEX_HOME: DATA111 };
+  const cli111 = (args: string[], cwd: string) => cliRaw(args, cwd, ENV111);
+  const git111 = (args: string[], cwd: string) => execFileSync("git", args, { cwd, env: ENV111, stdio: "ignore" });
+  const addMem111 = (args: string[], cwd: string): string => {
+    for (let i = 0; i < 5; i++) {
+      const id = grabId(cli111(["add", ...args], cwd).out);
+      if (id) return id;
+    }
+    return "";
+  };
+  const scopeKeyOf = (): string => {
+    const memDir = path.join(DATA111, "memories");
+    return fs.existsSync(memDir) ? (fs.readdirSync(memDir).find((d) => d.startsWith("project__")) ?? "") : "";
+  };
+  const PROJ111 = mkproj("proj111");
+  const REPO111 = path.join(PROJ111, ".ai", "open-memex");
+  const SHARE111 = path.join(PROJ111, ".ai", "share-memory");
+
+  // (a) memoryDir change → move hint, no reindex; the syncScope removal
+  // loop must not drop rows whose files were moved to the new dir.
+  const a1 = addMem111(["d103 fact one", "--type", "fact"], PROJ111);
+  const a2 = addMem111(["d103 fact two", "--type", "fact"], PROJ111);
+  ok("setup: two memories added", !!a1 && !!a2, `${a1} ${a2}`);
+  r = cli111(["submit", a1, a2], PROJ111);
+  ok("setup: submit moves both to the repo dir", r.code === 0 && fs.existsSync(path.join(REPO111, `${a1}.md`)) && fs.existsSync(path.join(REPO111, `${a2}.md`)), (r.out + r.err).slice(0, 200));
+
+  // (a) Case A: config set before the move → move instructions, no reindex.
+  r = cli111(["config", "set", "memoryDir", ".ai/share-memory"], PROJ111);
+  ok("config set before the move prints the move hint, not a reindex",
+    /git mv \.ai\/open-memex \.ai\/share-memory/.test(r.out) && /then run: open-memex reindex/.test(r.out) && !/reindexed project scope/.test(r.out),
+    r.out.slice(0, 300));
+  r = cli111(["sync-status"], PROJ111);
+  ok("sync-status heading uses the configured dir and keeps the rows",
+    /repo \.ai\/share-memory: 2 \(2 proposed\)/.test(r.out), r.out.slice(0, 300));
+  git111(["mv", ".ai/open-memex", ".ai/share-memory"], PROJ111);
+  r = cli111(["sync-status"], PROJ111);
+  ok("sync-status after git mv, no reindex: repo still 2, none removed",
+    /repo \.ai\/share-memory: 2 \(2 proposed\)/.test(r.out) && /~2 -0 \(scanned 2\)/.test(r.out),
+    r.out.slice(0, 400));
+
+  // (b) inventory HTML classifies repo memories under the configured dir.
+  {
+    const html = path.join(T, "inv111.html");
+    r = cli111(["inventory", "--format", "html", "--out", html], PROJ111);
+    const text = fs.existsSync(html) ? fs.readFileSync(html, "utf8") : "";
+    ok("inventory html says repo memories are in the repo (custom dir)", r.code === 0 && /file is in the repo/.test(text), text.slice(0, 200));
+  }
+
+  // (a) stale hint: a parseable repo file the index does not hold for
+  // this scope (foreign scope_key) is reported, not silently dropped.
+  {
+    const foreign = [
+      "---", "id: 01FOREIGN11100000000000001", "scope: project",
+      "scope_key: project__other__abcdefabcdef", "visibility: internal",
+      "type: fact", "status: active",
+      "created_at: 2026-01-01T00:00:00Z", "updated_at: 2026-01-01T00:00:00Z",
+      "review_state: proposed", "---", "", "foreign scope fact", "",
+    ].join("\n");
+    fs.writeFileSync(path.join(SHARE111, "01FOREIGN11100000000000001.md"), foreign);
+    r = cli111(["sync-status"], PROJ111);
+    ok("sync-status hints at a stale index for an unindexed repo file",
+      /note: 1 repo file\(s\) in \.ai\/share-memory\/ are not in the index/.test(r.out) && /open-memex reindex/.test(r.out),
+      r.out.slice(0, 400));
+    fs.rmSync(path.join(SHARE111, "01FOREIGN11100000000000001.md"));
+  }
+
+  // (a) Unchanged value → plain set confirmation, no hint, no reindex.
+  r = cli111(["config", "set", "memoryDir", ".ai/share-memory"], PROJ111);
+  ok("config set with an unchanged value stays quiet",
+    !/move them with/.test(r.out) && !/reindexed project scope/.test(r.out), r.out.slice(0, 300));
+
+  // (a) Case B: old dir already gone, new dir has files → auto-reindex.
+  // A separate HOME: memoryDir is a global config, and PROJ111 already
+  // set it to .ai/share-memory — Case B needs the default first.
+  const HOME111B = path.join(T, "home111b");
+  const DATA111B = path.join(T, "data111b");
+  fs.mkdirSync(HOME111B, { recursive: true });
+  const ENV111B: NodeJS.ProcessEnv = { ...process.env, HOME: HOME111B, OPEN_MEMEX_HOME: DATA111B };
+  const cli111b = (args: string[], cwd: string) => cliRaw(args, cwd, ENV111B);
+  const git111b = (args: string[], cwd: string) => execFileSync("git", args, { cwd, env: ENV111B, stdio: "ignore" });
+  const addMem111b = (args: string[], cwd: string): string => {
+    for (let i = 0; i < 5; i++) {
+      const id = grabId(cli111b(["add", ...args], cwd).out);
+      if (id) return id;
+    }
+    return "";
+  };
+  const PROJ111B = mkproj("proj111b");
+  const b1 = addMem111b(["d103 case b fact", "--type", "fact"], PROJ111B);
+  ok("setup: case B memory added", !!b1, b1);
+  r = cli111b(["submit", b1], PROJ111B);
+  ok("setup: case B submit lands in the default dir", r.code === 0 && fs.existsSync(path.join(PROJ111B, ".ai", "open-memex", `${b1}.md`)), (r.out + r.err).slice(0, 200));
+  git111b(["mv", ".ai/open-memex", ".ai/share-memory"], PROJ111B);
+  r = cli111b(["config", "set", "memoryDir", ".ai/share-memory"], PROJ111B);
+  ok("config set after the move auto-reindexes the project scope",
+    /reindexed project scope: \+\d+ ~\d+ -0 \(scanned 1\)/.test(r.out), r.out.slice(0, 300));
+  r = cli111b(["sync-status"], PROJ111B);
+  ok("case B sync-status shows the moved memory", /repo \.ai\/share-memory: 1 \(1 proposed\)/.test(r.out), r.out.slice(0, 300));
+
+  // (b) MCP retract/delete notes name the configured dir.
+  const a3 = addMem111(["d103 mcp note fact", "--type", "fact"], PROJ111);
+  cli111(["submit", a3], PROJ111);
+  {
+    const child = spawn("node", ["--experimental-strip-types", MCP_TS], {
+      cwd: PROJ111, env: ENV111, stdio: ["pipe", "pipe", "pipe"],
+    });
+    let buf = "";
+    let id = 0;
+    const pending = new Map<number, (v: any) => void>();
+    child.stdout.on("data", (d: Buffer) => {
+      buf += d.toString();
+      let idx: number;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line) continue;
+        try {
+          const msg = JSON.parse(line);
+          if (msg.id !== undefined && pending.has(msg.id)) { pending.get(msg.id)!(msg); pending.delete(msg.id); }
+        } catch { /* ignore */ }
+      }
+    });
+    const req = (method: string, params: any) => new Promise<any>((resolve) => {
+      const i = ++id;
+      pending.set(i, resolve);
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: i, method, params }) + "\n");
+      setTimeout(() => { if (pending.has(i)) { pending.delete(i); resolve({ __timeout: true }); } }, 30000);
+    });
+    const call = async (tool: string, args: any) => {
+      const resp = await req("tools/call", { name: tool, arguments: args });
+      const text = (resp.result?.content || []).map((c: any) => c.text || "").join("\n");
+      return { resp, text };
+    };
+    await req("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    await req("notifications/initialized", {});
+    let m = await call("memory_forget", { id: a3, soft: true });
+    ok("MCP retract note names the configured memoryDir",
+      /\(\.ai\/share-memory\/\)/.test(m.text) && !/\.ai\/open-memex/.test(m.text), m.text.slice(0, 200));
+    m = await call("memory_forget", { id: a3, soft: false });
+    ok("MCP delete note names the configured memoryDir",
+      /\(\.ai\/share-memory\/\)/.test(m.text) && !/\.ai\/open-memex/.test(m.text), m.text.slice(0, 200));
+    child.kill();
+  }
+
+  // (c) unsubmit happy path: committed repo copy → committed-copy note.
+  r = cli111(["unsubmit", a1], PROJ111);
+  ok("unsubmit of a committed memory succeeds with the committed note",
+    r.code === 0 && new RegExp(`unsubmitted ${a1} →`).test(r.out) && /\[proposed\]/.test(r.out) && /the team still has the committed copy/.test(r.out),
+    (r.out + r.err).slice(0, 300));
+  const pkey111 = scopeKeyOf();
+  const outbox111 = path.join(DATA111, "memories", pkey111);
+  ok("unsubmit moved the file back to the outbox",
+    fs.existsSync(path.join(outbox111, `${a1}.md`)) && !fs.existsSync(path.join(SHARE111, `${a1}.md`)),
+    `${outbox111}/${a1}.md`);
+  const a1Text = fs.readFileSync(path.join(outbox111, `${a1}.md`), "utf8");
+  ok("unsubmit leaves review_state proposed", /review_state: proposed/.test(a1Text), a1Text.slice(0, 200));
+  r = cli111(["sync-status"], PROJ111);
+  ok("sync-status after unsubmit: outbox 1, repo 1",
+    /outbox \(appdata, pending sync\): 1/.test(r.out) && /repo \.ai\/share-memory: 1 \(1 proposed\)/.test(r.out),
+    r.out.slice(0, 400));
+  r = cli111(["audit"], PROJ111);
+  ok("audit shows no broken chain after unsubmit", /broken supersede chains: 0/.test(r.out), r.out.slice(0, 300));
+
+  // (c) refusals: unknown id, already in outbox.
+  r = cli111(["unsubmit", "01ZZZZZZZZZZZZZZZZZZZZZZZZ"], PROJ111);
+  ok("unsubmit of an unknown id refuses", r.code !== 0 && /no memory with id/.test(r.out + r.err), (r.out + r.err).slice(0, 200));
+  r = cli111(["unsubmit", a1], PROJ111);
+  ok("unsubmit of an outbox memory refuses", r.code !== 0 && /already in the outbox/.test(r.out + r.err), (r.out + r.err).slice(0, 200));
+
+  // (c) refusal: repo file missing from disk (deleted, no sync in between).
+  fs.rmSync(path.join(SHARE111, `${a2}.md`));
+  r = cli111(["unsubmit", a2], PROJ111);
+  ok("unsubmit with a missing repo file refuses and names reindex",
+    r.code !== 0 && /has no file in the repo dir/.test(r.out + r.err) && /open-memex reindex/.test(r.out + r.err),
+    (r.out + r.err).slice(0, 300));
+  git111(["checkout", "--", `.ai/share-memory/${a2}.md`], PROJ111);
+  r = cli111(["reindex"], PROJ111);
+  ok("setup: git checkout restores the repo file", r.code === 0 && fs.existsSync(path.join(SHARE111, `${a2}.md`)), (r.out + r.err).slice(0, 200));
+
+  // (c) refusal: a same-name file already sits in the outbox.
+  fs.copyFileSync(path.join(SHARE111, `${a2}.md`), path.join(outbox111, `${a2}.md`));
+  r = cli111(["unsubmit", a2], PROJ111);
+  ok("unsubmit with an outbox collision refuses",
+    r.code !== 0 && /the outbox already has .*\.md/.test(r.out + r.err), (r.out + r.err).slice(0, 200));
+  fs.rmSync(path.join(outbox111, `${a2}.md`));
+  r = cli111(["unsubmit", a2], PROJ111);
+  ok("unsubmit of the second memory succeeds with the committed note",
+    r.code === 0 && /the team still has the committed copy/.test(r.out), (r.out + r.err).slice(0, 200));
+
+  // (c) untracked repo copy → plain success, no committed note.
+  const a4 = addMem111(["d103 untracked fact", "--type", "fact"], PROJ111);
+  fs.renameSync(path.join(outbox111, `${a4}.md`), path.join(SHARE111, `${a4}.md`));
+  cli111(["reindex"], PROJ111);
+  r = cli111(["unsubmit", a4], PROJ111);
+  ok("unsubmit of an untracked repo copy is plain success, no note",
+    r.code === 0 && new RegExp(`unsubmitted ${a4} →`).test(r.out) && !/committed copy/.test(r.out),
+    (r.out + r.err).slice(0, 300));
+
+  // (c) supersede chain survives unsubmit: supersede a submitted memory,
+  // unsubmit the replacement, audit still shows 0 broken chains.
+  const c1 = addMem111(["d103 chain fact v1", "--type", "fact"], PROJ111);
+  cli111(["submit", c1], PROJ111);
+  r = cli111(["supersede", c1, "d103 chain fact v2"], PROJ111);
+  const c2 = grabArrowId(r.out);
+  ok("setup: supersede of a submitted memory returns a new id", !!c2 && c2 !== c1, r.out.slice(0, 200));
+  r = cli111(["unsubmit", c2], PROJ111);
+  ok("unsubmit of the supersede replacement succeeds", r.code === 0 && new RegExp(`unsubmitted ${c2} →`).test(r.out), (r.out + r.err).slice(0, 200));
+  r = cli111(["audit"], PROJ111);
+  ok("audit shows no broken chain after unsubmitting the replacement", /broken supersede chains: 0/.test(r.out), r.out.slice(0, 300));
+
+  // (c) CLI retract note names the configured dir.
+  const a5 = addMem111(["d103 retract note fact", "--type", "fact"], PROJ111);
+  cli111(["submit", a5], PROJ111);
+  r = cli111(["forget", a5, "--soft"], PROJ111);
+  ok("CLI retract note names the configured memoryDir",
+    /\(\.ai\/share-memory\/\)/.test(r.out) && !/\.ai\/open-memex/.test(r.out), (r.out + r.err).slice(0, 200));
+
+  // (c) help/usage.
+  r = cli111(["unsubmit", "--help"], PROJ111);
+  ok("unsubmit --help shows usage", /Move one submitted memory back from the repo/.test(r.out + r.err), (r.out + r.err).slice(0, 200));
+  r = cli111(["unsubmit"], PROJ111);
+  ok("bare unsubmit fails with usage", r.code !== 0 && /open-memex unsubmit <id>/.test(r.out + r.err), (r.out + r.err).slice(0, 200));
+}
+
 console.log("\n================ SUMMARY ================");
 console.log(`pass: ${pass}, fail: ${fail}`);
 if (failures.length) { console.log("failed tests:"); for (const f of failures) console.log("  - " + f); }

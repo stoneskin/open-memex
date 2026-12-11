@@ -57,7 +57,7 @@ npm install -g open-memex
 open-memex init
 ```
 
-`init` 会检测你已安装的编辑器（VS Code、Cursor、opencode，以及项目里有 solution 文件时的 Visual Studio），把每个编辑器都接到 open-memex 上。之后重启编辑器。
+`init` 会检测你已安装的编辑器（VS Code、Cursor、opencode、GitHub Copilot CLI，以及项目里有 solution 文件时的 Visual Studio），把每个编辑器都接到 open-memex 上。之后重启编辑器。
 
 **亲眼看它生效**（30 秒）：
 
@@ -110,13 +110,14 @@ open-memex 用两种方式接编辑器：原生的 **opencode 插件**，和标�
 | Cursor | `open-memex init --client cursor` | 经 MCP 全 12 个 | 经 MCP 握手引导* | 无——你开口让助手保存 |
 | Claude Code | `claude mcp add open-memex -- open-memex mcp` | 经 MCP 全 12 个 | 经 MCP 握手引导* | 无——你开口让助手保存 |
 | Visual Studio 2022 17.14+ / 2026 | `open-memex init --client visualstudio` | 经 MCP 全 12 个 | 经 MCP 握手引导* | 无——你开口让助手保存 |
+| GitHub Copilot CLI / VS Code Copilot harness | `open-memex init --client copilot` | 经 MCP 全 12 个 | 经 MCP 握手引导* | 无——你开口让助手保存 |
 | Codex 与其他 MCP 客户端 | `open-memex mcp --print-config` | 经 MCP 全 12 个 | 经 MCP 握手引导* | 无——你开口让助手保存 |
 
 \* MCP 没有硬性的会话开始钩子，所以 open-memex 在 MCP 握手中把引导发给助手（包括有多少草稿在等同步），`init` 还会把完整版写进编辑器的指令文件。实践中助手会遵循这些引导；只有 opencode 插件是真正的内置第一轮注入。[助手拿到的工具](#助手拿到的工具)一节列出了 6 个核心工具和另外 6 个工作流工具，"6 个 vs 12 个"的切分在那里写明白。
 
 同一台机器上的所有编辑器读写的是**同一份**记忆——在 VS Code 里捕获的一条约束，在 opencode 里会被遵守；在 Cursor 里学到的教训，会出现在 Claude Code 面前。（不同机器之间不自动同步，见[常见问题](#常见问题)。）
 
-`init` 还会给 VS Code 和 Cursor（以及 per-project MCP 模式下的 opencode）安装一个 **Agent Skill**（一份教懂 skill 的助手用 CLI 的短指令文件）。opencode 原生插件接好时，那里不装 skill——插件已经提供了记忆工具，再加一套指令只会让助手变话痨。
+`init` 还会给 VS Code、Cursor 和 Copilot CLI（以及 per-project MCP 模式下的 opencode）安装一个 **Agent Skill**（一份教懂 skill 的助手用 CLI 的短指令文件）。opencode 原生插件接好时，那里不装 skill——插件已经提供了记忆工具，再加一套指令只会让助手变话痨。
 
 ## 和别的方案比
 
@@ -251,6 +252,14 @@ open-memex init --client visualstudio
 
 写 solution 级 `.mcp.json`。需要 Visual Studio 2022 17.14+ 或 Visual Studio 2026（仅 Windows）。Visual Studio 也会自动发现 `.vscode/mcp.json` 和 `.cursor/mcp.json`，所以上面的 VS Code 设置同样有效。
 
+**GitHub Copilot CLI**（以及 VS Code 的 Copilot harness）：
+
+```sh
+open-memex init --client copilot
+```
+
+把服务器写进用户级 `~/.copilot/mcp-config.json`（设置了 `$COPILOT_HOME` 就用它）——Copilot CLI 和 VS Code 的 Copilot harness（近版 VS Code 的默认 harness）在每个项目里读的都是这个文件。Copilot 没有项目级配置文件，所以这里的 `--global` 不改变任何东西。如果贵组织的 MCP registry 策略禁止本地 stdio 服务器，条目会保留但 Copilot 拒绝启动它；`open-memex doctor` 会报告这种状态，`init` 写进指令里的内容也会让助手在工具缺失时退回 CLI（`open-memex list --scope both`、`open-memex search …`）。
+
 **Codex**：暂时没有 `init` 客户端——用 `open-memex mcp --print-config` 的输出手动加服务器（`config.toml` 里的 `[mcp_servers]`，或 `codex mcp add`）。
 
 ### 一次设置、所有项目通用（VS Code / Cursor）
@@ -288,8 +297,9 @@ open-memex uninstall --yes
 - **编辑器接线**（由 `open-memex uninstall` 移除）：
   - opencode：一条 `"plugin"` 条目（opencode 1）和一条 `"plugins"` 条目（opencode 2），并入 `~/.config/opencode/opencode.json`（或 `.jsonc`）。改名之前遗留的 `my-o-memory` 旧条目会同时被清掉。
   - VS Code / Cursor：用户级或项目级 MCP 配置里的一条 `open-memex` 服务器条目，外加 Copilot 指令文件里的一段 open-memex 内容（默认是用户级 `~/.copilot/copilot-instructions.md`；`--instructions project` 改为写进仓库的 `.github/copilot-instructions.md`，适合团队全员都用 open-memex 的情况）。
+  - GitHub Copilot CLI / VS Code Copilot harness：用户级 `~/.copilot/mcp-config.json`（设置了 `$COPILOT_HOME` 就用它）里的一条 `open-memex` 条目。
   - Visual Studio：solution 旁边的 `.mcp.json`。
-  - Agent Skill：VS Code（`~/.copilot/skills/`）、Cursor（`~/.cursor/skills/`）或 per-project MCP 模式下的 opencode（`~/.config/opencode/skills/`）各自一个 `skills/open-memex/` 文件夹。
+  - Agent Skill：VS Code / Copilot CLI（`~/.copilot/skills/`）、Cursor（`~/.cursor/skills/`）或 per-project MCP 模式下的 opencode（`~/.config/opencode/skills/`）各自一个 `skills/open-memex/` 文件夹。
 - **你的仓库**：什么都不写。只有你明确运行 `submit` 时（见团队工作流），文件才会落进仓库——且只是本地提交，永不自动推送。
 
 带注释（JSONC）或无法安全解析的文件永不被重写：`init` 会打印需要手动粘贴的那段确切片段。
@@ -517,15 +527,15 @@ open-memex config set crossLingualRerank true
 设置与健康：
 
 ```sh
-open-memex init [--client vscode|cursor|opencode|visualstudio]
+open-memex init [--client vscode|cursor|opencode|visualstudio|copilot]
               [--instructions personal|project] [--global] [--force] [--yes]
-open-memex uninstall [--client vscode|cursor|opencode|visualstudio] [--global] [--yes]
+open-memex uninstall [--client vscode|cursor|opencode|visualstudio|copilot] [--global] [--yes]
 open-memex config                                  # 打印生效配置
 open-memex config set <key> <value>                # 改一个设置
-open-memex doctor                                  # 环境健康检查（含插件入口巡检）
+open-memex doctor                                  # 环境健康检查（含插件入口 + Copilot MCP 入口巡检）
 open-memex audit                                   # 记忆健康检查（近重复、陈旧、断链）
 open-memex capture --dry-run "记住我喜欢简洁的回答"  # 预览关键词捕获
-open-memex mcp --print-config vscode|cursor|claude|opencode|visualstudio
+open-memex mcp --print-config vscode|cursor|claude|opencode|visualstudio|copilot
 open-memex --help      # 这份参考
 open-memex <command> --help  # 某个命令的帮助
 open-memex --version   # 已安装版本
@@ -739,8 +749,14 @@ Windows 上已加载的 DLL 是锁定的：如果 open-memex 的 MCP 服务器�
 **`init` 说某个配置文件它没动。**
 你的编辑器配置里有注释（JSONC）或 JSON 不合法，open-memex 永不重写它无法安全解析的文件。`init` 已经把要加的确切片段打印出来了——手动粘贴进去就好。opencode 配置同理：有注释时，手动把 `"plugin"` 那一行加上。
 
+**助手说 `memory_*` 工具不存在（GitHub Copilot CLI / VS Code 的 Copilot harness）。**
+这两个界面读的是用户级 `~/.copilot/mcp-config.json`（设置了 `$COPILOT_HOME` 就用它）——不是 VS Code 的 `mcp.json`，也不是 `.vscode/mcp.json`。运行 `open-memex init --client copilot --yes`，重启会话，再用 `copilot mcp list` 确认。还有两种情况会让工具继续缺失：
+
+- 组织的 **MCP registry 策略**只放行 registry 里的服务器——不管配置怎么写，Copilot 都会拒绝本地 stdio 服务器。`open-memex doctor` 会报成 `copilot-mcp: … blocked by policy`；即使被拦，`init` 写进指令的内容也会让助手退回 CLI（`open-memex list --scope both`、`open-memex search "…" --scope both`）；
+- Copilot CLI 不信任这个文件夹——项目级服务器和 prompt 模式会跳过未信任的目录。首次启动时确认信任即可。
+
 **感觉有问题——跑 `open-memex doctor`。**
-它检查 Node 版本、配置来源、当前目录的作用域解析、存储可写性，并确认 VS Code 没有把 MCP 禁用；然后启动一个真实 MCP 服务器，对它跑 `initialize` + `tools/list`——十三个工具必须全部出现。它还会报告改名之前遗留的 `my-o-memory` 引用（如果某编辑器配置里还留着旧包名的话）。
+它检查 Node 版本、配置来源、当前目录的作用域解析、存储可写性，确认 VS Code 没有把 MCP 禁用，并确认 Copilot CLI 读的那个文件里有 open-memex 条目（`copilot` 在 PATH 上时还会报告 registry 策略拦截）；然后启动一个真实 MCP 服务器，对它跑 `initialize` + `tools/list`——十三个工具必须全部出现。它还会报告改名之前遗留的 `my-o-memory` 引用（如果某编辑器配置里还留着旧包名的话）。
 
 ## 常见问题
 

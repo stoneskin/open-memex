@@ -9,7 +9,8 @@ import { DEFAULT_CONFIG, saveConfig } from "./config.ts";
 import { projectRoot } from "./paths.ts";
 import { markFirstRunDone, clearFirstRunMarker } from "./first-run.ts";
 
-const MARKER = "<!-- open-memex -->";
+export const INSTRUCTIONS_MARKER = "<!-- open-memex -->";
+const MARKER = INSTRUCTIONS_MARKER;
 
 /** npm dist-tag carrying the 0.3.x preview line. */
 const ALPHA_TAG = "open-memex@alpha";
@@ -58,8 +59,15 @@ export function resolveMcpCommand(): McpCommand {
 const INSTRUCTIONS = `${MARKER}
 # OpenMemex memory
 
-> Applies only when the \`open-memex\` MCP server is available in this session
-> (the \`memory_*\` tools exist). Otherwise ignore this section.
+> When the \`open-memex\` MCP server is available in this session (the
+> \`memory_*\` tools exist), prefer those tools. If the tools are missing —
+> MCP not loaded, or an organization's MCP policy blocks the local server —
+> use the CLI through the shell instead:
+> \`open-memex list --scope both\` (both scopes: \`list\` defaults to the project
+> scope, so personal memories are invisible without it),
+> \`open-memex search "..." --scope both\`, and \`open-memex add "..."\`.
+> If \`open-memex\` is not on PATH, prefix with \`npx -y open-memex@latest\`.
+> Do not simply report that the tool is missing — the CLI is the fallback.
 
 You have a local memory MCP server (\`open-memex\`). Its tools are
 \`memory_add\`, \`memory_search\`, \`memory_list\`, \`memory_supersede\`,
@@ -180,6 +188,36 @@ export function userMcpConfigPath(
   }
   const xdg = process.env.XDG_CONFIG_HOME || path.join(home, ".config");
   return path.join(xdg, "Code", "User", "mcp.json");
+}
+
+/**
+ * D103: GitHub Copilot CLI's user-level home — `~/.copilot` by default,
+ * `$COPILOT_HOME` when set (the same directory VS Code's Copilot harness
+ * reads). Copilot CLI has no project-level config for open-memex's purposes:
+ * both surfaces read this one `mcp-config.json`, so wiring is user-level by
+ * design (like Visual Studio's solution-level exception, in reverse).
+ */
+export function copilotHome(
+  home: string = os.homedir(),
+  envHome: string | undefined = process.env.COPILOT_HOME,
+): string {
+  return envHome || path.join(home, ".copilot");
+}
+
+/** Where Copilot CLI and VS Code's Copilot harness read MCP servers. */
+export function copilotMcpConfigPath(
+  home: string = os.homedir(),
+  envHome: string | undefined = process.env.COPILOT_HOME,
+): string {
+  return path.join(copilotHome(home, envHome), "mcp-config.json");
+}
+
+/** Copilot's user-level instructions file (same file VS Code reads). */
+export function copilotInstructionsPath(
+  home: string = os.homedir(),
+  envHome: string | undefined = process.env.COPILOT_HOME,
+): string {
+  return path.join(copilotHome(home, envHome), "copilot-instructions.md");
 }
 
 /** The open-memex server entry, same shape init writes at project level. */
@@ -561,6 +599,31 @@ function writeVisualStudioMcpJson(root: string, force: boolean): string | null {
   return file;
 }
 
+/**
+ * D103: GitHub Copilot CLI / VS Code's Copilot harness — one user-level
+ * `mcp-config.json` (`mcpServers` object, `type: "local"`). There is no
+ * per-project file to write: Copilot loads the user config in every folder
+ * and passes the session's cwd to the stdio server, so project-scope
+ * resolution is the same as the CLI's. `tools: ["*"]` matches the documented
+ * shape and enables all thirteen memory tools rather than a default subset.
+ */
+function writeCopilotMcpJson(force: boolean): string | null {
+  const file = copilotMcpConfigPath();
+  const mc = resolveMcpCommand();
+  const entry = {
+    type: "local",
+    command: mc.command,
+    args: mc.args,
+    tools: ["*"],
+  };
+  const written = writeServerEntryFile(file, "mcpServers", entry, force, true);
+  if (written) {
+    warnNonDurable(mc.durable);
+    console.log(`  i user-level config — Copilot CLI and VS Code's Copilot harness read it in every project.`);
+  }
+  return written;
+}
+
 function writeInstructions(
   root: string,
   scope: "personal" | "project",
@@ -571,7 +634,7 @@ function writeInstructions(
       ? path.join(root, ".github", "copilot-instructions.md")
       : client === "visualstudio"
         ? path.join(os.homedir(), "copilot-instructions.md")
-        : path.join(os.homedir(), ".copilot", "copilot-instructions.md");
+        : copilotInstructionsPath();
   if (scope === "personal") {
     // A previous project-scoped init may have left the section behind — flag it
     // so the repo can go back to being open-memex-free for teammates.
@@ -596,13 +659,18 @@ function writeInstructions(
   return file;
 }
 
-export const INIT_CLIENTS = ["vscode", "cursor", "opencode", "visualstudio"] as const;
+export const INIT_CLIENTS = ["vscode", "cursor", "opencode", "visualstudio", "copilot"] as const;
 export type InitClient = (typeof INIT_CLIENTS)[number];
 
-/** Normalize --client values; accepts "visual-studio" as an alias. */
+/** Normalize --client values; accepts "visual-studio", "copilot-cli" and
+ * "github-copilot" as aliases (D103). */
 export function normalizeClient(c: string): string {
   const lower = c.toLowerCase();
-  return lower === "visual-studio" ? "visualstudio" : lower;
+  if (lower === "visual-studio") return "visualstudio";
+  if (lower === "copilot-cli" || lower === "github-copilot" || lower === "copilotcli") {
+    return "copilot";
+  }
+  return lower;
 }
 
 /** Ask a yes/no question. Only called on a TTY when --yes was not passed. */
@@ -623,7 +691,7 @@ async function promptClient(): Promise<string | null> {
   try {
     const ans = (
       await rl.question(
-        "Which editor? (1) VS Code  (2) Cursor  (3) opencode  (4) Visual Studio  (5) skip [1]: ",
+        "Which editor? (1) VS Code  (2) Cursor  (3) opencode  (4) Visual Studio  (5) Copilot CLI  (6) skip [1]: ",
       )
     ).trim();
     switch (ans) {
@@ -637,6 +705,8 @@ async function promptClient(): Promise<string | null> {
       case "4":
         return "visualstudio";
       case "5":
+        return "copilot";
+      case "6":
         return null;
       default:
         console.log(`  ? unknown choice "${ans}" — editor setup skipped`);
@@ -684,6 +754,8 @@ export interface DetectEnv {
   root?: string;
   /** Overrides $XDG_CONFIG_HOME for the opencode global config dir. */
   xdgConfigHome?: string;
+  /** Overrides $COPILOT_HOME for the Copilot config dir (D103). */
+  copilotHomeEnv?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -718,6 +790,9 @@ export function skillTargetDir(
   switch (client) {
     case "vscode":
       return path.join(home, ".copilot", "skills", "open-memex");
+    case "copilot":
+      // D103: the same skills directory Copilot CLI and VS Code read.
+      return path.join(copilotHome(home, env.copilotHomeEnv ?? process.env.COPILOT_HOME), "skills", "open-memex");
     case "cursor":
       return path.join(home, ".cursor", "skills", "open-memex");
     case "opencode":
@@ -782,7 +857,7 @@ function exists(p: string): boolean {
 }
 
 /** True when `name` resolves on PATH (honors .cmd/.exe on Windows). */
-function binOnPath(name: string, pathEnv: string, platform: NodeJS.Platform): boolean {
+export function binOnPath(name: string, pathEnv: string, platform: NodeJS.Platform): boolean {
   const names = platform === "win32" ? [`${name}.cmd`, `${name}.exe`, name] : [name];
   return pathEnv
     .split(path.delimiter)
@@ -799,11 +874,16 @@ function opencodeConfigDir(home: string, xdg: string | undefined): string {
  * without --client — one init wires every detected editor (user-level where
  * the editor supports it). Visual Studio is included only when the project
  * has a solution file, since VS config is solution-scoped by design.
+ * D103: Copilot CLI (and VS Code's Copilot harness) is detected by its bin or
+ * by `~/.copilot` ($COPILOT_HOME). The directory is shared with VS Code's
+ * Copilot features, so a VS Code install can legitimately surface it too —
+ * both read the same `mcp-config.json`, so that is the intended wiring.
  */
 export function detectInstalledClients(env: DetectEnv = {}): InitClient[] {
   const platform = env.platform ?? process.platform;
   const pathEnv = env.pathEnv ?? process.env.PATH ?? "";
   const home = env.home ?? os.homedir();
+  const copilotEnvHome = env.copilotHomeEnv ?? process.env.COPILOT_HOME;
   const found: InitClient[] = [];
   // VS Code: bin on PATH, well-known install location, or an existing
   // user-level MCP config (a previous init counts as installed).
@@ -828,6 +908,11 @@ export function detectInstalledClients(env: DetectEnv = {}): InitClient[] {
   const xdg = env.xdgConfigHome ?? process.env.XDG_CONFIG_HOME;
   if (binOnPath("opencode", pathEnv, platform) || exists(opencodeConfigDir(home, xdg))) {
     found.push("opencode");
+  }
+  // D103: Copilot CLI's bin, or the shared ~/.copilot config dir (VS Code's
+  // Copilot harness reads the same mcp-config.json).
+  if (binOnPath("copilot", pathEnv, platform) || exists(copilotHome(home, copilotEnvHome))) {
+    found.push("copilot");
   }
   // Visual Studio: solution-scoped — only when the project has a .sln.
   let hasSln = false;
@@ -953,6 +1038,13 @@ export async function initProject(opts: {
       } else {
         writeMcpJson(root, client, opts.force);
       }
+    } else if (client === "copilot") {
+      // D103: user-level by design — Copilot CLI and VS Code's Copilot harness
+      // have no project-level open-memex file; --global changes nothing.
+      if (explicit && global) {
+        console.log(`  i copilot: user-level config only — no per-project file exists.`);
+      }
+      writeCopilotMcpJson(opts.force);
     }
     if (!installSkill) continue;
     // D54: Agent Skills — user-level by design (init once), alongside the MCP wiring.
@@ -1167,13 +1259,16 @@ export async function uninstallProject(opts: {
     } else if (client === "visualstudio") {
       // Solution-level only — --global is meaningless, same as init.
       bump(removeServerEntryFile(path.join(root, ".mcp.json"), "servers"));
+    } else if (client === "copilot") {
+      // D103: only the user-level mcp-config.json exists.
+      bump(removeServerEntryFile(copilotMcpConfigPath(), "mcpServers"));
     }
     // D54: remove the Agent Skill installed by init.
     bump(removeSkill(client));
   }
   // Copilot instructions: init may have written personal (default) or project.
   if (clients.some((c) => c !== "opencode")) {
-    bump(removeInstructionsFile(path.join(os.homedir(), ".copilot", "copilot-instructions.md")));
+    bump(removeInstructionsFile(copilotInstructionsPath()));
     bump(removeInstructionsFile(path.join(os.homedir(), "copilot-instructions.md")));
     bump(removeInstructionsFile(path.join(root, ".github", "copilot-instructions.md")));
   }

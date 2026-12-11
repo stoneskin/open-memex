@@ -38,7 +38,7 @@ import {
   formatCaptureDropBlock,
 } from "../src/capture/handoff.ts";
 import { LENGTH_NUDGE_CHARS, lengthNudge } from "../src/capture/length.ts";
-import { userMcpConfigPath, mergeServerEntry, detectInstalledClients, mergePluginEntry, mergeV2PluginEntry, removeV2PluginEntry, opencodeGlobalConfigPath, printManualEntryHint, parseJsonConfig, removeServerEntry, removePluginEntry, removeInstructionsSection, LEGACY_PACKAGE_NAME, shouldInstallSkill } from "../src/init.ts";
+import { userMcpConfigPath, mergeServerEntry, detectInstalledClients, mergePluginEntry, mergeV2PluginEntry, removeV2PluginEntry, opencodeGlobalConfigPath, printManualEntryHint, parseJsonConfig, removeServerEntry, removePluginEntry, removeInstructionsSection, LEGACY_PACKAGE_NAME, shouldInstallSkill, copilotHome, copilotMcpConfigPath, copilotInstructionsPath, normalizeClient, skillTargetDir } from "../src/init.ts";
 import { z } from "zod";
 import { memoryAddArgs } from "../src/tools/ops.ts";
 import { dataRootPath, homeOverride } from "../src/paths.ts";
@@ -905,6 +905,24 @@ ok("detects vscode via PATH", det.includes("vscode"));
 ok("detects cursor via ~/.cursor", det.includes("cursor"));
 ok("detects opencode via config dir", det.includes("opencode"));
 ok("no visualstudio without .sln", !det.includes("visualstudio"));
+// D103: GitHub Copilot CLI / VS Code Copilot harness — bin on PATH or ~/.copilot.
+ok("no copilot without bin or ~/.copilot", !det.includes("copilot"));
+const cpDetHome = fs.mkdtempSync(path.join(os.tmpdir(), "memex-copilot-"));
+fs.mkdirSync(copilotHome(cpDetHome, ""), { recursive: true });
+ok("detects copilot via ~/.copilot", detectInstalledClients({ pathEnv: "", home: cpDetHome, platform: "linux", root: cpDetHome, xdgConfigHome: path.join(cpDetHome, ".config"), copilotHomeEnv: "" }).includes("copilot"));
+const cpBinDir = fs.mkdtempSync(path.join(os.tmpdir(), "memex-copilotbin-"));
+fs.writeFileSync(path.join(cpBinDir, "copilot"), "#!/bin/sh\n");
+const cpNoHome = fs.mkdtempSync(path.join(os.tmpdir(), "memex-copilotnohome-"));
+ok("detects copilot via bin on PATH", detectInstalledClients({ pathEnv: cpBinDir, home: cpNoHome, platform: "linux", root: cpNoHome, xdgConfigHome: path.join(cpNoHome, ".config"), copilotHomeEnv: "" }).includes("copilot"));
+ok("copilot $COPILOT_HOME wins over ~/.copilot", copilotHome("/h", "/custom") === "/custom"
+  && copilotMcpConfigPath("/h", "/custom") === path.join("/custom", "mcp-config.json")
+  && copilotInstructionsPath("/h", "/custom") === path.join("/custom", "copilot-instructions.md"));
+ok("copilot defaults to ~/.copilot", copilotMcpConfigPath("/h", "") === path.join("/h", ".copilot", "mcp-config.json"));
+ok("copilot client aliases normalize", normalizeClient("copilot-cli") === "copilot"
+  && normalizeClient("GitHub-Copilot") === "copilot"
+  && normalizeClient("visual-studio") === "visualstudio");
+ok("copilot skill target is the shared ~/.copilot skills dir",
+  skillTargetDir("copilot", { home: "/h", copilotHomeEnv: "" }) === path.join("/h", ".copilot", "skills", "open-memex"));
 fs.writeFileSync(path.join(detRoot, "app.sln"), "");
 ok("visualstudio detected with .sln", detectInstalledClients(detEnv).includes("visualstudio"));
 const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), "memex-empty-"));
@@ -914,7 +932,7 @@ const winBin = fs.mkdtempSync(path.join(os.tmpdir(), "memex-winbin-"));
 fs.writeFileSync(path.join(winBin, "code.cmd"), "@echo off\n");
 ok("win32 detects vscode via code.cmd",
   detectInstalledClients({ pathEnv: winBin, home: emptyHome, platform: "win32", root: emptyHome, xdgConfigHome: path.join(emptyHome, ".config") }).includes("vscode"));
-for (const d of [fakeHome, binDir, detHome, detRoot, emptyHome, winBin]) fs.rmSync(d, { recursive: true, force: true });
+for (const d of [fakeHome, binDir, detHome, detRoot, emptyHome, winBin, cpDetHome, cpBinDir, cpNoHome]) fs.rmSync(d, { recursive: true, force: true });
 // D55: opencode's native plugin supersedes the skill — init must not install it there.
 ok("opencode+global skips skill", shouldInstallSkill("opencode", true) === false);
 ok("opencode per-project keeps skill fallback", shouldInstallSkill("opencode", false) === true);

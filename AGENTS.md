@@ -65,8 +65,8 @@ node --experimental-strip-types scripts\bench-semantic.ts --cache-dir <dir>  # a
 
 After `npm i -g open-memex` (or `npm link` from source), the `open-memex` bin is on
 PATH: `open-memex mcp` starts the MCP server, `open-memex mcp --print-config <client>`
-prints a client config snippet (client: vscode|cursor|claude|opencode|visualstudio),
-`open-memex init [--client vscode|cursor|opencode|visualstudio] [--instructions personal|project] [--global] [--force] [--yes]`
+prints a client config snippet (client: vscode|cursor|claude|opencode|visualstudio|copilot),
+`open-memex init [--client vscode|cursor|opencode|visualstudio|copilot] [--instructions personal|project] [--global] [--force] [--yes]`
 one-command project setup (editor MCP config + Copilot memory instructions;
 no --client → auto-detects installed editors and wires them all, user-level
 where supported — init once, every editor, every project (D46);
@@ -74,6 +74,9 @@ instructions default to user-level ~/.copilot/copilot-instructions.md so the rep
 stays clean for teammates without open-memex — D22; `--global` writes the MCP
 server entry to the editor's user-level config instead (VS Code / Cursor; D45)
 or the opencode native plugin entry into ~/.config/opencode/opencode.json (D46);
+copilot wiring is user-level by design (~/.copilot/mcp-config.json or
+$COPILOT_HOME, the file Copilot CLI and VS Code's Copilot harness both read;
+--global changes nothing there — D103);
 resolves the server command
 at init time — npx fallback when no durable bin is on PATH, D17),
 `open-memex config` prints the effective config, `open-memex capture --dry-run "text"`
@@ -81,7 +84,9 @@ previews keyword capture without writing, `open-memex doctor` runs health checks
 (node version, config, scope resolution, storage writability, SQLite locking,
 opencode plugin entries for both host generations (target exists + no
 host-SDK runtime imports, D59/D60),
-VS Code MCP enablement, MCP handshake).
+VS Code MCP enablement, the Copilot CLI MCP entry (including an org registry
+policy block probed with `copilot mcp list` when the bin is on PATH, D103),
+MCP handshake).
 `open-memex init` with no --client auto-detects and wires every installed editor
 (`--yes` skips, scripts never prompt); `open-memex config set <key> <value>` edits settings after install.
 `npm install -g` prints a pointer to `open-memex init` via a postinstall script
@@ -97,13 +102,13 @@ init ends with a one-line next-step hint (`open-memex add` + ask the agent to
 recall it) so a first-time user sees what "it works" looks like (D51).
 init also installs the bundled `open-memex` Agent Skill (skills/open-memex/SKILL.md,
 teaches skill-aware agents the CLI: save/search/scope rules/outbox flow) into each
-wired editor's user-level skills dir — ~/.copilot/skills/ (VS Code),
+wired editor's user-level skills dir — ~/.copilot/skills/ (VS Code and Copilot CLI),
 ~/.cursor/skills/ (Cursor), ~/.config/opencode/skills/ (opencode, per-project MCP
 mode only — with the native plugin the skill is skipped and any previously installed
 one is removed, D55); Visual Studio
 has no skills concept and is skipped. Copy, not symlink (Windows needs no
 Developer Mode); existing skill kept unless --force (D54).
-`open-memex uninstall [--client vscode|cursor|opencode|visualstudio] [--global] [--yes]`
+`open-memex uninstall [--client vscode|cursor|opencode|visualstudio|copilot] [--global] [--yes]`
 reverses init — removes the MCP server entry / opencode plugin line / Copilot
 instructions section / Agent Skill directory; memory data never touched (D48); no --client → auto-detect
 with an interactive confirm, explicit --client never prompts; `--yes` only skips
@@ -249,7 +254,7 @@ through the normal flow, not write them.
 
 `docs/V2-DESIGN.md` is the frozen protocol v0.2 (decisions settled through D96 — log in `docs/design/decisions.md`; open questions tracked at the end of the doc). Per its §12:
 AGENTS.md answers "how should AI work here"; the design doc answers "why is it
-built this way" (principles, iron rules, the append-only decision log in `docs/design/decisions.md`, currently D1–D100). Before changing
+built this way" (principles, iron rules, the append-only decision log in `docs/design/decisions.md`, currently D1–D103). Before changing
 architecture, scope semantics, lifecycle, or the protocol surface (frontmatter
 schema, MCP tools, CLI contract), read the relevant design section — the decision
 log records what was already considered and rejected.

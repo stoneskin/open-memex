@@ -434,7 +434,7 @@ Examples:
 
   mcp: `Start the stdio MCP server (the same server editors connect to).
 
-Usage: open-memex mcp [--print-config vscode|cursor|claude|opencode|visualstudio]
+Usage: open-memex mcp [--print-config vscode|cursor|claude|opencode|visualstudio|copilot]
 
 Flags:
   --print-config   print the MCP client config instead of starting the server
@@ -446,7 +446,7 @@ Examples:
   init: `One-command project setup: writes the MCP config for your editor and the
 agent memory instructions. Existing files are merged, never clobbered.
 
-Usage: open-memex init [--client vscode|cursor|opencode|visualstudio]
+Usage: open-memex init [--client vscode|cursor|opencode|visualstudio|copilot]
               [--instructions personal|project] [--global] [--force] [--yes]
 
 Flags:
@@ -456,19 +456,22 @@ Flags:
                   (VS Code / Cursor) — init once, works in every project.
                   For opencode, --global wires the native plugin at user level
                   (~/.config/opencode/opencode.json) — no per-project init needed.
+                  Copilot has no per-project file: --client copilot always
+                  writes ~/.copilot/mcp-config.json ($COPILOT_HOME).
   --force         overwrite existing config
   --yes           accept all defaults, never prompt
 
 Examples:
   open-memex init
   open-memex init --client vscode --global --yes
-  open-memex init --client cursor --yes`,
+  open-memex init --client cursor --yes
+  open-memex init --client copilot --yes`,
 
   uninstall: `Remove the editor wiring that \`init\` wrote: the MCP server entry,
 the opencode native plugin line, and the Copilot instructions section.
 Your memories are never touched.
 
-Usage: open-memex uninstall [--client vscode|cursor|opencode|visualstudio]
+Usage: open-memex uninstall [--client vscode|cursor|opencode|visualstudio|copilot]
               [--global] [--yes]
 
 Flags:
@@ -479,7 +482,8 @@ Flags:
 
 Examples:
   open-memex uninstall
-  open-memex uninstall --client vscode --yes`,
+  open-memex uninstall --client vscode --yes
+  open-memex uninstall --client copilot --yes`,
 
   config: `Show config, or set a key.
 
@@ -498,6 +502,8 @@ Example:
 
   doctor: `Environment health check: Node version, config source, scope resolution,
 storage writability, VS Code MCP enablement (settings.json + system policy),
+the opencode plugin entry, the Copilot CLI entry (~/.copilot/mcp-config.json,
+including an organization registry policy block when \`copilot\` is on PATH),
 then boots a real MCP server and runs initialize + tools/list against it —
 all thirteen tools must show up.
 
@@ -644,10 +650,10 @@ Usage:
   open-memex migrate [--from <key>] [--to <key>]
                                           [--dry-run] [--on-conflict newer|overwrite|skip]
   open-memex migrate --to-v2 [--dry-run]
-  open-memex mcp [--print-config vscode|cursor|claude|opencode|visualstudio]
-  open-memex init [--client vscode|cursor|opencode|visualstudio]
+  open-memex mcp [--print-config vscode|cursor|claude|opencode|visualstudio|copilot]
+  open-memex init [--client vscode|cursor|opencode|visualstudio|copilot]
               [--instructions personal|project] [--force] [--yes]
-  open-memex uninstall [--client vscode|cursor|opencode|visualstudio]
+  open-memex uninstall [--client vscode|cursor|opencode|visualstudio|copilot]
               [--global] [--yes]
   open-memex config [set <key> <value>]
   open-memex capture --dry-run "text"
@@ -658,7 +664,8 @@ Every command has its own help with description and examples:
 
 One-command project setup: \`open-memex init\` (or \`npx -y open-memex init\`) detects
 your installed editors and wires them all — user-level where the editor supports it
-(VS Code / Cursor MCP config, opencode native plugin), so one init covers every project;
+(VS Code / Cursor MCP config, opencode native plugin, Copilot CLI +
+VS Code's Copilot harness), so one init covers every project;
 Visual Studio is included when the project has a solution file (its \`.mcp.json\`
 stays solution-level by design). \`--client\` picks a single editor instead, and a
 single-editor opencode init writes the per-project plain-MCP \`opencode.jsonc\`.
@@ -790,6 +797,29 @@ function printMcpConfig(client: string): never {
     );
   } else if (c === "claude") {
     console.log(`claude mcp add open-memex -- ${mc.command} ${mc.args.join(" ")}`);
+  } else if (c === "copilot" || c === "copilot-cli" || c === "github-copilot") {
+    // D103: Copilot CLI and VS Code's Copilot harness both read the user-level
+    // ~/.copilot/mcp-config.json ($COPILOT_HOME) — this is that file's shape.
+    console.log(
+      JSON.stringify(
+        {
+          mcpServers: {
+            "open-memex": {
+              type: "local",
+              command: mc.command,
+              args: mc.args,
+              tools: ["*"],
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    console.error(
+      `\n# note: Copilot CLI and VS Code's Copilot harness read the user-level ` +
+        `\`~/.copilot/mcp-config.json\` ($COPILOT_HOME). \`open-memex init --client copilot\` writes it.`,
+    );
   } else if (c === "opencode") {
     // D16: opencode as a plain MCP consumer (alternative to the native plugin).
     console.log(
@@ -825,7 +855,7 @@ function printMcpConfig(client: string): never {
       ),
     );
   } else {
-    console.error(`unknown client "${client}" (vscode|cursor|claude|opencode|visualstudio)`);
+    console.error(`unknown client "${client}" (vscode|cursor|claude|opencode|visualstudio|copilot)`);
     process.exit(1);
   }
   if (!mc.durable) {
@@ -873,7 +903,7 @@ async function main() {
     if (isFirstRun()) {
       console.error(
         "open-memex: first run? `open-memex init` wires it into your editors " +
-          "(auto-detects VS Code, Cursor, opencode — and Visual Studio for solution projects).",
+          "(auto-detects VS Code, Cursor, opencode, Copilot CLI — and Visual Studio for solution projects).",
       );
     }
   }

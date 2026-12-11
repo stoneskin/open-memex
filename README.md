@@ -982,6 +982,16 @@ open-memex submit <id...> [--branch <name>] [--base <branch>] [--no-curate]
 # PRs stack onto your working branch); --base redirects it to main or
 # wherever you review.
 
+open-memex unsubmit <id>
+# take one submitted memory back from the repo dir into the local outbox:
+# the file moves (copy + verify + delete), the index follows it, and
+# review_state stays as it was (proposed comes back proposed, not draft).
+# Refuses with nothing moved when the id is unknown, already in the
+# outbox, not active, its repo file is missing, or the outbox already
+# holds a file with the same name. When the repo copy is already
+# committed, the note says so — the team still has that copy until you
+# commit the removal and push it.
+
 open-memex curate undo <id>
 # reverse the latest automatic curation on one memory (merge, title fix,
 # inferred type/tags). The receipt lives in the file's review_history, so

@@ -2,6 +2,7 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
+import { loadConfig } from "./config.ts";
 
 /**
  * D62: the data-root override env var. `OPEN_MEMEX_HOME` is the current
@@ -98,17 +99,22 @@ export function inRepoMemoriesDir(root: string, memoryDir: string): string {
 /** Same as `inRepoMemoriesDir` but never creates the directory. */
 /**
  * True when a memory file lives inside the user's git working tree (the
- * in-repo `.ai/open-memex/` copy) rather than in the local data root.
+ * in-repo repo-memory copy) rather than in the local data root.
  *
  * D70: both destructive/corrective surfaces need this — the hard delete
  * already said "commit the deletion so the team sees it" (D64), and the
  * soft hide has to say the same, because a retraction that never gets
  * committed leaves the memory standing on every teammate's clone.
+ *
+ * D104: the repo dir is the configured `memoryDir` (default
+ * `.ai/open-memex`), not a hard-coded literal — a custom memoryDir must
+ * still classify its files as in-repo.
  */
 export function isInRepoMemoryFile(filePath: string): boolean {
   if (!filePath) return false;
   const normalized = filePath.replace(/\\/g, "/");
-  return normalized.includes("/.ai/open-memex/") && !normalized.startsWith(root());
+  const dir = loadConfig().memoryDir.replace(/\\/g, "/").replace(/\/+$/, "");
+  return normalized.includes(`/${dir}/`) && !normalized.startsWith(root());
 }
 
 function root(): string {

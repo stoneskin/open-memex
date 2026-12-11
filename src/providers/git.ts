@@ -2,9 +2,10 @@
  * GitProvider — the git transport for repo-synced shared scopes (§9, D12).
  *
  * Git is a transport, not the product boundary: this provider moves the
- * in-repo memory dir (`.ai/open-memex/`) between the local checkout and the
- * remote. It never touches the appdata outbox, never force-pushes, never
- * auto-merges a divergence — those are human decisions.
+ * in-repo memory dir (configured `memoryDir`, default `.ai/open-memex/`)
+ * between the local checkout and the remote. It never touches the appdata
+ * outbox, never force-pushes, never auto-merges a divergence — those are
+ * human decisions.
  *
  * Hard rules (from §9 / D12 / D36):
  * - pull is explicit (`open-memex pull`); pull = fetch + fast-forward only.

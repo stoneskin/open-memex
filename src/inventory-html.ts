@@ -21,6 +21,7 @@
 import path from "node:path";
 
 import { PERSONAL_SCOPE } from "./scope.ts";
+import { isInRepoMemoryFile } from "./paths.ts";
 import {
   escapeHtml,
   relativeTime,
@@ -39,9 +40,8 @@ function entryHtml(row: InventoryRow, now: number): string {
     meta.push(escapeHtml(reviewStateLabel(row.review_state)));
     if (row.review_state !== "draft") {
       meta.push(
-        row.file_path.replace(/\\/g, "/").includes("/.ai/open-memex/")
-          ? "file is in the repo"
-          : "file is not in the repo yet",
+        // D104: the repo dir is the configured `memoryDir`, not a literal.
+        isInRepoMemoryFile(row.file_path) ? "file is in the repo" : "file is not in the repo yet",
       );
     }
   }

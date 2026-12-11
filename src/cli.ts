@@ -7,7 +7,7 @@ import { migrateScope, scopeHasFiles, type ConflictStrategy } from "./store/migr
 import { migrateV2 } from "./store/v2migrate.ts";
 import { findDuplicates, supersede, setStatus } from "./store/lifecycle.ts";
 import { proposeMemories, promoteMemory, listConflicts, resolveConflict, formatReviewHistory, currentAuthor } from "./review.ts";
-import { getSyncStatus, formatSyncStatus, submitMemories, BatchDecisionRequired } from "./submit.ts";
+import { getSyncStatus, formatSyncStatus, submitMemories, unsubmitMemory, BatchDecisionRequired } from "./submit.ts";
 import { getPrStatus, formatPrStatus, applyPrStatus } from "./github.ts";
 import { search, list, countList, hitStateLabel, type SearchStats } from "./retrieve/search.ts";
 import { applyCrossLingualRerank, embeddingModelDir } from "./retrieve/embedding.ts";
@@ -361,6 +361,23 @@ Example:
   open-memex submit 01ABC 01DEF --decline-batch
   open-memex submit 01ABC 01DEF --accept-batch`,
 
+  unsubmit: `Move one submitted memory back from the repo into the local outbox:
+the inverse of submit for a single id. The file moves (copy + verify +
+delete), the index row follows it, and review_state stays as it was (a
+proposed memory comes back proposed, not reset to draft). The supersede
+chain is untouched, so audit keeps reporting 0 broken chains.
+
+Usage: open-memex unsubmit <id>
+
+Refuses (nothing is moved) when the id is unknown, already in the outbox,
+not a project memory, not active, its repo file is missing from disk, or
+the outbox already holds a file with the same name. When the repo copy is
+already committed, the note says so — the team still has that copy until
+you commit the removal and push it.
+
+Example:
+  open-memex unsubmit 01ABC`,
+
   curate: `Undo deterministic curation applied by submit, or inspect the
 feedback counters.
 
@@ -639,6 +656,7 @@ Usage:
   open-memex import <bundle.tar.gz> [--dry-run]
   open-memex distill-agents [--scope project|personal] [--type t1,t2] [--limit N] [-o <file>]
   open-memex submit <id...> [--branch <name>] [--base <branch>] [--no-curate] [--accept-batch|--decline-batch]
+  open-memex unsubmit <id>
   open-memex curate undo <id> | --batch <batch-id> | stats
   open-memex pr-status [--apply]
   open-memex reindex
@@ -722,6 +740,16 @@ function setConfigPath(key: string, value: unknown): Record<string, unknown> {
   }
   node[parts[parts.length - 1]!] = value;
   return { [top]: cur };
+}
+
+/** D104: does `dir` hold at least one .md file (a memory home)? */
+function dirHasMdFiles(dir: string): boolean {
+  try {
+    if (!fs.existsSync(dir)) return false;
+    return fs.readdirSync(dir).some((n) => n.endsWith(".md"));
+  } catch {
+    return false;
+  }
 }
 
 function parseFlags(argv: string[], booleans: ReadonlySet<string> = new Set()): Record<string, string> {
@@ -1497,11 +1525,46 @@ async function main() {
         /* keep as string */
       }
       try {
+        // Fresh read (not the main-scope `cfg` — the show branch below
+        // declares its own block-scoped `cfg`, which would TDZ-trap a
+        // reference from inside this `config` block).
+        const oldMemoryDir = loadConfig().memoryDir;
         const saved = validate(value);
         // Dotted keys (e.g. sync.autoPull) write into the nested config
         // object, preserving sibling keys already on disk.
         const file = saveConfig(setConfigPath(key!, saved));
         console.log(`set ${key} = ${JSON.stringify(saved)} (${file})`);
+        // D104: changing memoryDir moves the repo home — the index still
+        // points at the old paths until the folder moves and the index
+        // re-syncs. Never move or delete user files from `config set`;
+        // tell the user what to run, or reindex when the move already
+        // happened.
+        if (key === "memoryDir" && typeof saved === "string" && saved !== oldMemoryDir) {
+          const root = projectRoot();
+          const oldDir = path.join(root, oldMemoryDir);
+          const newDir = path.join(root, saved);
+          if (dirHasMdFiles(oldDir) && !fs.existsSync(newDir)) {
+            let inGit = false;
+            try {
+              execFileSync("git", ["rev-parse", "--git-dir"], {
+                cwd: root,
+                stdio: ["ignore", "pipe", "ignore"],
+              });
+              inGit = true;
+            } catch {
+              /* not a git repo — plain mv */
+            }
+            const move = inGit ? `git mv ${oldMemoryDir} ${saved}` : `mv ${oldMemoryDir} ${saved}`;
+            console.log(`memoryDir is now "${saved}" but the memories are still in "${oldMemoryDir}".`);
+            console.log(`  move them with: ${move}${process.cwd() !== root ? `  (from ${root})` : ""}`);
+            console.log(`  then run: open-memex reindex`);
+          } else if (!fs.existsSync(oldDir) && dirHasMdFiles(newDir)) {
+            const stats = syncScope(project.key, "cli");
+            console.log(
+              `memoryDir is now "${saved}" — reindexed project scope: +${stats.added} ~${stats.updated} -${stats.removed} (scanned ${stats.scanned})`,
+            );
+          }
+        }
       } catch (err) {
         console.error(`invalid value for ${key}: ${(err as Error).message}`);
         process.exit(1);
@@ -1915,7 +1978,7 @@ async function main() {
         // memory is a local working-tree edit until it is committed and pushed.
         if (target && isInRepoMemoryFile(target.file_path)) {
           console.log(
-            `note: that memory lives in the repo (.ai/open-memex/) — the retraction is only local until you commit and push it; until then the team still sees it.`,
+            `note: that memory lives in the repo (${cfg.memoryDir}/) — the retraction is only local until you commit and push it; until then the team still sees it.`,
           );
         }
       } catch (e) {
@@ -2436,6 +2499,24 @@ function positionalArgs(argv: string[], booleans: ReadonlySet<string> = new Set(
         process.exit(2);
       }
       console.error(`submit failed: ${(e as Error).message}`);
+      process.exit(2);
+    }
+    return;
+  }
+
+  // D104: take one submitted memory back to the local outbox. CLI only —
+  // the MCP surface stays at 13 tools.
+  if (cmd === "unsubmit") {
+    const id = rest[0];
+    if (!id || rest.length > 1) usage();
+    try {
+      const r = unsubmitMemory(id);
+      console.log(`unsubmitted ${r.id} → ${path.relative(process.cwd(), r.toPath)}  [${r.reviewState}]`);
+      if (r.committedInGit) {
+        console.log(`note: the team still has the committed copy until you commit this removal and push it.`);
+      }
+    } catch (e) {
+      console.error(`unsubmit failed: ${(e as Error).message}`);
       process.exit(2);
     }
     return;

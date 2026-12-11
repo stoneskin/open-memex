@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { DEFAULT_CONFIG, saveConfig } from "./config.ts";
+import { DEFAULT_CONFIG, loadConfig, saveConfig } from "./config.ts";
 import { projectRoot } from "./paths.ts";
 import { markFirstRunDone, clearFirstRunMarker } from "./first-run.ts";
 
@@ -56,7 +56,14 @@ export function resolveMcpCommand(): McpCommand {
   return { command: "npx", args: ["-y", ALPHA_TAG, "mcp"], durable: false };
 }
 
-const INSTRUCTIONS = `${MARKER}
+/**
+ * D103: the Copilot memory instructions are rendered at init time, so the
+ * repo memory dir they name is the configured `memoryDir` (default
+ * `.ai/open-memex`), not a hard-coded literal.
+ */
+function buildInstructions(): string {
+  const memoryDir = loadConfig().memoryDir;
+  return `${MARKER}
 # OpenMemex memory
 
 > When the \`open-memex\` MCP server is available in this session (the
@@ -131,7 +138,7 @@ yet. Syncing them into the repo for review is an explicit, user-approved step:
   report (per-scope rates, most-reused memories, and "zombies"): surface it
   when the user asks what memory is actually being reused.
 - When the user approves, call \`memory_submit\` with the approved ids. It
-  copies the drafts into the current project's \`.ai/open-memex/\` directory as
+  copies the drafts into the current project's \`${memoryDir}/\` directory as
   \`proposed\` and commits locally on the CURRENT branch. It NEVER creates a
   branch on its own.
 - If the result says a BATCH DECISION is required, show that one summary and ask
@@ -155,6 +162,7 @@ yet. Syncing them into the repo for review is an explicit, user-approved step:
   \`published\`, an approval means \`approved\` (credited to the reviewer).
 - \`personal\` scope memories NEVER leave the machine.
 `;
+}
 
 function writeMcpJson(root: string, client: string, force: boolean): string | null {
   if (client === "opencode") return writeOpencodeMcpJson(root, force);
@@ -664,10 +672,10 @@ function writeInstructions(
       console.log(`  = ${file} already has open-memex instructions — left as is`);
       return file;
     }
-    fs.writeFileSync(file, cur.replace(/\s+$/, "") + "\n\n" + INSTRUCTIONS);
+    fs.writeFileSync(file, cur.replace(/\s+$/, "") + "\n\n" + buildInstructions());
   } else {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, INSTRUCTIONS);
+    fs.writeFileSync(file, buildInstructions());
   }
   console.log(`  + ${file}`);
   return file;

@@ -10,6 +10,7 @@ import fs from "node:fs";
 import { z } from "zod";
 import type { Scope } from "../scope.ts";
 import type { MyOMemoryConfig } from "../config.ts";
+import { loadConfig } from "../config.ts";
 import { PERSONAL_SCOPE } from "../scope.ts";
 import { search, list, countList, hitStateLabel } from "../retrieve/search.ts";
 import { applyCrossLingualRerank } from "../retrieve/embedding.ts";
@@ -625,6 +626,8 @@ export async function supersedeMemory(
 }
 
 export async function forgetMemory(args: MemoryForgetArgs): Promise<ToolResult> {
+  // D104: the repo dir is the configured `memoryDir`, not a literal.
+  const memoryDir = loadConfig().memoryDir;
   const row = db()
     .prepare(`SELECT file_path, scope_key FROM memories WHERE id = ?`)
     .get(args.id) as { file_path: string; scope_key: string } | undefined;
@@ -647,7 +650,7 @@ export async function forgetMemory(args: MemoryForgetArgs): Promise<ToolResult> 
           // edit like the delete — without a commit (and a push) the memory
           // stands on every teammate's clone, so "hidden" would be a lie.
           (isInRepoMemoryFile(row.file_path)
-            ? ` Note: this memory lives in the repo (.ai/open-memex/), so the retraction is only local until you commit and push it — until then the team still sees it.`
+            ? ` Note: this memory lives in the repo (${memoryDir}/), so the retraction is only local until you commit and push it — until then the team still sees it.`
             : ""),
       };
     } catch (e) {
@@ -685,7 +688,7 @@ export async function forgetMemory(args: MemoryForgetArgs): Promise<ToolResult> 
   return {
     title: "memory: forgotten",
     output: inRepo
-      ? `Deleted ${args.id}. Note: the file lived in the repo (.ai/open-memex/) — commit the deletion so the team sees it too.`
+      ? `Deleted ${args.id}. Note: the file lived in the repo (${memoryDir}/) — commit the deletion so the team sees it too.`
       : `Deleted ${args.id}.`,
   };
 }

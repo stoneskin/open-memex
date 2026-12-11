@@ -51,6 +51,7 @@ npm run cli -- export [--scope project|personal|both] [--all] [-o <file>]  # por
 npm run cli -- import <bundle.tar.gz> [--dry-run]               # restore: personal → personal dir, project → outbox re-keyed; conflicts reported, never overwritten
 npm run cli -- distill-agents [--type t1,t2] [-o <file>]         # propose an AGENTS.md snippet from project memories (assist only; you merge by hand)
 npm run cli -- submit <id...> [--branch <name>] [--base <branch>] [--accept-batch|--decline-batch]  # lint + auto tier + one batch decision, then drafts → .ai/open-memex/ (current branch + local commit; never auto-branches)
+npm run cli -- unsubmit <id>                                          # D104: move one submitted memory back from the repo dir to the local outbox (review_state unchanged; committed-copy note when the team already has it)
 npm run cli -- curate undo <id> | --batch <batch-id> | stats   # reverse one auto action / a whole accepted batch / show feedback counters
 npm run cli -- propose <id...> --to project [--local-approve]  # copy personal → project outbox (batch OK)
 npm run cli -- promote <id> [--reject] [--resubmit] [--note "..."]        # proposed → approved → published (audit trail appended)
@@ -256,7 +257,7 @@ through the normal flow, not write them.
 
 `docs/V2-DESIGN.md` is the frozen protocol v0.2 (decisions settled through D96 — log in `docs/design/decisions.md`; open questions tracked at the end of the doc). Per its §12:
 AGENTS.md answers "how should AI work here"; the design doc answers "why is it
-built this way" (principles, iron rules, the append-only decision log in `docs/design/decisions.md`, currently D1–D103). Before changing
+built this way" (principles, iron rules, the append-only decision log in `docs/design/decisions.md`, currently D1–D104). Before changing
 architecture, scope semantics, lifecycle, or the protocol surface (frontmatter
 schema, MCP tools, CLI contract), read the relevant design section — the decision
 log records what was already considered and rejected.

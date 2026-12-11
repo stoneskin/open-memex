@@ -171,8 +171,16 @@ export function syncScope(scopeKey: string, kind: SyncKind = "auto"): SyncStats 
     }
   }
 
+  // D104: a row whose file MOVED (same id, new path — e.g. the repo
+  // memory dir was renamed with `git mv` after a `memoryDir` change) was
+  // upserted to its new path above, but the removal check below used the
+  // STALE pre-scan file_path and deleted the just-updated row in the same
+  // pass (sync-status then reported repo: 0 until a second command
+  // re-added it). An id seen on disk is alive by definition — skip it;
+  // only an unseen id whose recorded file is also gone is a deletion.
   for (const row of existing) {
-    if (!seen.has(row.id) || !fs.existsSync(row.file_path)) {
+    if (seen.has(row.id)) continue;
+    if (!fs.existsSync(row.file_path)) {
       deleteFromIndex(row.id);
       stats.removed++;
     }

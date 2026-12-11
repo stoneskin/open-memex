@@ -593,6 +593,14 @@ open-memex submit <id...> [--branch <name>] [--base <branch>] [--no-curate]
 # --branch <name> 先建分支（助手全链路路径）。PR base 默认是当前分支
 # （记忆 PR 叠在你的工作分支上）；--base 可改指到 main 或你的评审分支。
 
+open-memex unsubmit <id>
+# 把一条已提交的记忆从仓库目录拿回本地 outbox：
+# 文件移动（复制 + 校验 + 删除），索引跟着走，
+# review_state 保持原样（proposed 回来还是 proposed，不重置为 draft）。
+# id 未知、已在 outbox、非 active、仓库文件缺失、或 outbox 已有同名文件
+# 时拒绝，什么都不动。仓库副本已提交时会有提示——团队手里还有那份，
+# 直到你提交这次删除并推送。
+
 open-memex curate undo <id>
 # 撤销某条记忆上最近一次自动策展（合并、标题修正、推断的类型/标签）。
 # 凭据写在文件 review_history 里，所以跨分支/跨机器都能撤销；

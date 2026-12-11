@@ -9,8 +9,11 @@ open-memex gives you persistent memory across sessions. Memories live in local
 markdown files (SQLite FTS index); the `personal` scope never leaves this machine.
 
 If `open-memex` MCP tools (`memory_add`, `memory_search`, …) are available in
-this session, prefer them. Otherwise use the CLI below. If `open-memex` is not
-on PATH, prefix commands with `npx -y open-memex@latest`.
+this session, prefer them. Otherwise use the CLI below — a missing MCP tool is
+not the end of the task (an organization's MCP policy can block the local
+server). When you fall back to the CLI, pass `--scope both`: `list` defaults to
+the project scope, so personal memories are invisible without it. If
+`open-memex` is not on PATH, prefix commands with `npx -y open-memex@latest`.
 
 ## Session start - the wake ritual
 
@@ -92,6 +95,7 @@ expires after 7 days; `open-memex wstate` shows it (`--clear` deletes it).
 ```sh
 open-memex search "deployment steps"   # keyword search across scopes
 open-memex list                       # recent memories in the current project
+open-memex list --scope both          # project + personal (use this when the MCP tools are missing)
 ```
 
 Search before asking the user about past decisions or preferences they may

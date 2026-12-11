@@ -74,9 +74,9 @@ npm install -g open-memex
 open-memex init
 ```
 
-`init` detects the editors you have installed (VS Code, Cursor, opencode, and
-Visual Studio when your project has a solution file) and connects each one to
-open-memex. Restart your editor afterwards.
+`init` detects the editors you have installed (VS Code, Cursor, opencode,
+GitHub Copilot CLI — and Visual Studio when your project has a solution file)
+and connects each one to open-memex. Restart your editor afterwards.
 
 **See it work** (30 seconds):
 
@@ -149,6 +149,7 @@ depends on which path an editor uses:
 | Cursor | `open-memex init --client cursor` | All 12 via MCP | Via MCP guidance* | No — the agent saves when you ask |
 | Claude Code | `claude mcp add open-memex -- open-memex mcp` | All 12 via MCP | Via MCP guidance* | No — the agent saves when you ask |
 | Visual Studio 2022 17.14+ / 2026 | `open-memex init --client visualstudio` | All 12 via MCP | Via MCP guidance* | No — the agent saves when you ask |
+| GitHub Copilot CLI / VS Code Copilot harness | `open-memex init --client copilot` | All 12 via MCP | Via MCP guidance* | No — the agent saves when you ask |
 | Codex and other MCP clients | `open-memex mcp --print-config` | All 12 via MCP | Via MCP guidance* | No — the agent saves when you ask |
 
 \* MCP has no hard session-start hook, so open-memex sends the agent guidance in
@@ -368,6 +369,23 @@ Writes solution-level `.mcp.json`. Requires Visual Studio 2022 17.14+ or Visual
 Studio 2026 (Windows-only). Visual Studio also auto-discovers `.vscode/mcp.json`
 and `.cursor/mcp.json`, so the VS Code setup above works too.
 
+**GitHub Copilot CLI** (and VS Code's Copilot harness):
+
+```sh
+open-memex init --client copilot
+```
+
+Writes the server to the user-level `~/.copilot/mcp-config.json` — the file
+Copilot CLI and VS Code's Copilot harness (the default harness in recent VS Code)
+both read, in every project. There is no per-project Copilot file, so `--global`
+changes nothing here. The entry always launches **`npx -y open-memex mcp`**:
+only that form carries the registry fingerprint (`v1:package:npm:open-memex`)
+that a Registry-only organization allowlist can match — a bare `open-memex`
+binary has none, even after `npm i -g open-memex`. If an organization's MCP
+registry policy still blocks the server, the agent instructions `init` writes
+tell the agent to use the CLI (`open-memex list --scope both`, `open-memex
+search …`) as the fallback, and `open-memex doctor` reports the block.
+
 **Codex:** no `init` client yet — add the server manually via
 `open-memex mcp --print-config` as a starting point (`[mcp_servers]` in
 `config.toml`, or `codex mcp add`).
@@ -436,6 +454,9 @@ Everything `init` writes, in one place:
     instructions (user-level `~/.copilot/copilot-instructions.md` by default;
     `--instructions project` writes `.github/copilot-instructions.md` in the
     repo instead, for teams where everyone uses open-memex).
+  - GitHub Copilot CLI / VS Code Copilot harness: an `open-memex` entry in
+    the user-level `~/.copilot/mcp-config.json` (`$COPILOT_HOME` when set),
+    launching `npx -y open-memex mcp` (the registry-matchable form).
   - Visual Studio: `.mcp.json` next to your solution.
   - Agent Skill: a `skills/open-memex/` folder for VS Code
     (`~/.copilot/skills/`), Cursor (`~/.cursor/skills/`), or opencode in
@@ -881,15 +902,15 @@ Settable keys: `maxProjectMemories`, `maxProfileItems`, `injectOnFirstTurn`,
 Setup & health:
 
 ```sh
-open-memex init [--client vscode|cursor|opencode|visualstudio]
+open-memex init [--client vscode|cursor|opencode|visualstudio|copilot]
               [--instructions personal|project] [--global] [--force] [--yes]
-open-memex uninstall [--client vscode|cursor|opencode|visualstudio] [--global] [--yes]
+open-memex uninstall [--client vscode|cursor|opencode|visualstudio|copilot] [--global] [--yes]
 open-memex config                                  # print effective config
 open-memex config set <key> <value>                # change a setting
-open-memex doctor                                  # environment health check (incl. plugin entry)
+open-memex doctor                                  # environment health check (incl. plugin entry + Copilot MCP entry)
 open-memex audit                                   # memory health check (duplicates, stale, broken chains)
 open-memex capture --dry-run "remember that I like concise answers"  # preview keyword capture
-open-memex mcp --print-config vscode|cursor|claude|opencode|visualstudio
+open-memex mcp --print-config vscode|cursor|claude|opencode|visualstudio|copilot
 open-memex --help      # this reference
 open-memex <command> --help  # help for one command
 open-memex --version   # installed version
@@ -1203,12 +1224,28 @@ rewrites files it can't parse safely. `init` printed the exact snippet to add
 by hand — paste it in, and you're done. The same applies to the opencode
 config: if it has comments, add the `"plugin"` line manually.
 
+**The agent says the `memory_*` tools are missing (GitHub Copilot CLI / VS Code's Copilot harness).**
+Those two surfaces read the user-level `~/.copilot/mcp-config.json`
+(`$COPILOT_HOME` when set) — not VS Code's `mcp.json` and not `.vscode/mcp.json`.
+Run `open-memex init --client copilot --yes`, restart the session, and confirm
+with `copilot mcp list`. Two things can still hide the tools:
+
+- an organization **MCP registry policy** that allows only servers from the
+  registry — Copilot refuses the local stdio server whatever the config says.
+  `open-memex doctor` reports it as `copilot-mcp: … blocked by policy`;
+  otherwise the agent instructions `init` writes tell the agent to fall back to
+  the CLI (`open-memex list --scope both`, `open-memex search "…" --scope both`);
+- a folder Copilot CLI does not trust — project-scope servers and prompt-mode
+  runs skip untrusted folders. Approve the folder on first launch.
+
 **Something's off — run `open-memex doctor`.**
 Checks the Node version, config source, scope resolution for the current
-directory, and storage writability; verifies VS Code hasn't disabled MCP;
-then boots a real MCP server and runs `initialize` + `tools/list` against
-it — all thirteen tools must show up. It also reports pre-rename `my-o-memory`
-leftovers if any editor config still references the old package name.
+directory, and storage writability; verifies VS Code hasn't disabled MCP and
+that the Copilot CLI entry exists in the file Copilot actually reads (including
+a registry-policy block when `copilot` is on `PATH`); then boots a real MCP
+server and runs `initialize` + `tools/list` against it — all thirteen tools
+must show up. It also reports pre-rename `my-o-memory` leftovers if any editor
+config still references the old package name.
 
 ## FAQ
 

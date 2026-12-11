@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadConfig, configSource, DEFAULT_CONFIG, stripJsonComments } from "./config.ts";
 import { paths, homeOverride } from "./paths.ts";
@@ -20,7 +20,16 @@ import { lastInjectionAttempt, formatInjectionAttempt } from "./store/injection.
 import { countVectors } from "./store/embeddings.ts";
 import { embeddingModelDir } from "./retrieve/embedding.ts";
 import { createRequire } from "node:module";
-import { LEGACY_PACKAGE_NAME, opencodeGlobalConfigPath, userMcpConfigPath } from "./init.ts";
+import {
+  INSTRUCTIONS_MARKER,
+  LEGACY_PACKAGE_NAME,
+  binOnPath,
+  copilotHome,
+  copilotInstructionsPath,
+  copilotMcpConfigPath,
+  opencodeGlobalConfigPath,
+  userMcpConfigPath,
+} from "./init.ts";
 
 interface Check {
   name: string;
@@ -610,6 +619,102 @@ function vscodeMcpCheck(): Check {
 }
 
 /**
+ * D103: GitHub Copilot CLI and VS Code's Copilot harness read one user-level
+ * `~/.copilot/mcp-config.json` ($COPILOT_HOME when set); `init --client copilot`
+ * writes it. The failure this check exists to catch is issue #110's silent one:
+ * `init --client vscode` wrote Copilot instructions telling the agent to call
+ * `memory_*` tools, while no MCP entry existed in the file Copilot actually
+ * reads — so the agent reported "No tools found" and doctor still said all
+ * checks passed. A local stdio server can additionally be blocked by an
+ * organization's MCP registry policy; `copilot mcp list` is probed best-effort
+ * and a probe failure never fails the check by itself.
+ */
+function copilotMcpCheck(): Check {
+  const name = "copilot-mcp";
+  const file = copilotMcpConfigPath();
+  let entry: unknown;
+  if (fs.existsSync(file)) {
+    try {
+      const raw = fs.readFileSync(file, "utf8");
+      // An empty file is a normal first-run state, not a corrupt config.
+      const doc = raw.trim() === "" ? {} : parseLenientJson(raw);
+      const servers = doc["mcpServers"];
+      if (servers && typeof servers === "object" && !Array.isArray(servers)) {
+        entry = (servers as Record<string, unknown>)["open-memex"];
+      }
+    } catch {
+      return {
+        name,
+        ok: false,
+        detail: `${file} could not be parsed — fix it manually, or re-run \`open-memex init --client copilot --force\``,
+      };
+    }
+  }
+  const cliOnPath = binOnPath("copilot", process.env.PATH ?? "", process.platform);
+  const detected = cliOnPath || fs.existsSync(copilotHome());
+  if (!entry) {
+    let instructionsPromised = false;
+    try {
+      const f = copilotInstructionsPath();
+      instructionsPromised =
+        fs.existsSync(f) && fs.readFileSync(f, "utf8").includes(INSTRUCTIONS_MARKER);
+    } catch {
+      /* unreadable instructions — treat as absent */
+    }
+    if (instructionsPromised) {
+      return {
+        name,
+        ok: false,
+        detail:
+          `Copilot instructions tell the agent to call memory_* tools, but ${file} has no open-memex server — ` +
+          `run \`open-memex init --client copilot --yes\``,
+      };
+    }
+    if (!detected) return { name, ok: true, detail: "Copilot CLI not detected (skipped)" };
+    return {
+      name,
+      ok: true,
+      detail:
+        `Copilot detected, open-memex not wired — \`open-memex init --client copilot\` adds the memory tools`,
+    };
+  }
+  if (cliOnPath) {
+    // The CLI is a Node package; on Windows the bin is copilot.cmd, which
+    // cannot be spawned without a shell. Static args, so no injection surface.
+    const probe =
+      process.platform === "win32"
+        ? spawnSync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", "copilot mcp list"], {
+            encoding: "utf8",
+            timeout: 8000,
+            stdio: ["ignore", "pipe", "pipe"],
+          })
+        : spawnSync("copilot", ["mcp", "list"], {
+            encoding: "utf8",
+            timeout: 8000,
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+    const text = `${probe.stdout ?? ""}\n${probe.stderr ?? ""}`;
+    if (/blocked by policy/i.test(text) && /open-memex/i.test(text)) {
+      return {
+        name,
+        ok: false,
+        detail:
+          `configured in ${file}, but \`copilot mcp list\` reports it blocked by your organization's MCP registry policy — ` +
+          `local stdio servers outside the registry are denied. The CLI fallback still works ` +
+          `(\`open-memex list --scope both\`, \`open-memex search ...\`); ask IT to allow the server.`,
+      };
+    }
+  }
+  return {
+    name,
+    ok: true,
+    detail:
+      `server configured in ${file}` +
+      (cliOnPath ? " (copilot mcp list: no policy block reported)" : " (copilot CLI not on PATH — policy state unprobed)"),
+  };
+}
+
+/**
  * D96: the cross-lingual rerank is opt-in and depends on an optional package
  * the default install deliberately does not pull. When the flag is on, say
  * plainly whether that package resolves and how much is cached — a silent
@@ -677,7 +782,7 @@ function injectionCheck(): Check {
 
 export async function runDoctor(): Promise<boolean> {
   console.log("open-memex doctor");
-  const checks: Check[] = [nodeCheck(), configCheck(), driverCheck(), scopeCheck(), storageCheck(), lockingCheck(), rerankCheck(), opencodePluginCheck(), injectionCheck(), vscodeMcpCheck()];
+  const checks: Check[] = [nodeCheck(), configCheck(), driverCheck(), scopeCheck(), storageCheck(), lockingCheck(), rerankCheck(), opencodePluginCheck(), injectionCheck(), vscodeMcpCheck(), copilotMcpCheck()];
   checks.push(await mcpCheck());
   checks.push(legacyCheck());
   let allOk = true;
@@ -724,7 +829,7 @@ function legacyCheck(): Check {
   } catch {
     /* unreadable — not this check's problem */
   }
-  for (const f of [opencodeGlobalConfigPath(), userMcpConfigPath("vscode"), userMcpConfigPath("cursor")]) {
+  for (const f of [opencodeGlobalConfigPath(), userMcpConfigPath("vscode"), userMcpConfigPath("cursor"), copilotMcpConfigPath()]) {
     try {
       if (fs.existsSync(f) && fs.readFileSync(f, "utf8").includes(LEGACY_PACKAGE_NAME))
         found.push(`stale "${LEGACY_PACKAGE_NAME}" reference in ${f} — re-run \`open-memex init --force --yes\``);

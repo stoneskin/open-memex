@@ -40,6 +40,8 @@ const TESTENV = {
   ...process.env,
   HOME: path.join(T, "home"),
   MY_O_MEMORY_HOME: path.join(T, "data"),
+  // D103: Copilot's user-level config/instructions land here, never in the real home.
+  COPILOT_HOME: path.join(T, "copilot"),
 };
 fs.mkdirSync(TESTENV.HOME, { recursive: true });
 
@@ -468,7 +470,7 @@ ok("migrate personal→project runs", r.code === 0, (r.err || r.out).slice(0, 15
 console.log("== capture / doctor / mcp / init ==");
 r = cli(["capture", "--dry-run", "remember: we deploy on Fridays and use ff merges"], PROJ);
 ok("capture --dry-run", r.code === 0 && /deploy|friday/i.test(r.out), r.out.slice(0, 150));
-for (const c of ["vscode", "cursor", "claude", "opencode", "visualstudio"]) {
+for (const c of ["vscode", "cursor", "claude", "opencode", "visualstudio", "copilot"]) {
   r = cli(["mcp", "--print-config", c], PROJ);
   ok(`mcp --print-config ${c}`, r.code === 0 && r.out.trim().length > 10, r.err.slice(0, 100));
 }
@@ -485,8 +487,75 @@ ok("init --client vscode --yes", r.code === 0 && fs.existsSync(path.join(PROJ, "
     r.code === 0 && !!after.servers?.["other-server"] && !!after.servers?.["open-memex"],
     JSON.stringify(after).slice(0, 160));
 }
-r = cliRetry(["doctor"], PROJ);
-ok("doctor", r.code === 0 && /All checks passed/.test(r.out), (r.err || r.out).slice(0, 200));
+// D103: Copilot CLI / VS Code Copilot harness — user-level mcp-config.json.
+// The copilot entry goes in BEFORE doctor: init --client vscode already wrote
+// Copilot instructions (personal scope), so doctor's copilot-mcp check would
+// — correctly — flag instructions that promise tools with no server wired.
+{
+  const cpFile = path.join(TESTENV.COPILOT_HOME, "mcp-config.json");
+  // D103: a durable global install must NOT change the Copilot launch form —
+  // only `npx -y open-memex mcp` carries the registry fingerprint, so pin the
+  // entry with a fake durable `open-memex` on PATH.
+  const fakeBin = path.join(T, "fakebin");
+  fs.mkdirSync(fakeBin, { recursive: true });
+  fs.writeFileSync(
+    path.join(fakeBin, process.platform === "win32" ? "open-memex.cmd" : "open-memex"),
+    process.platform === "win32" ? "@echo off\n" : "#!/bin/sh\n",
+  );
+  // Windows env keys are case-insensitive but spread keeps the OS spelling
+  // ("Path"), so replace the real key rather than adding a duplicate "PATH"
+  // (a duplicate-case key makes the child's PATH just fakeBin, losing node).
+  const pathKey = Object.keys(TESTENV).find((k) => k.toLowerCase() === "path") ?? "PATH";
+  const durableEnv = {
+    ...TESTENV,
+    [pathKey]: fakeBin + path.delimiter + (TESTENV[pathKey] ?? ""),
+  };
+  const pc = cliRaw(["mcp", "--print-config", "copilot"], PROJ, durableEnv);
+  let pcOk = false;
+  try {
+    const doc = JSON.parse(pc.out) as { mcpServers?: Record<string, any> };
+    const entry = doc.mcpServers?.["open-memex"];
+    pcOk = entry?.command === "npx"
+      && JSON.stringify(entry?.args) === JSON.stringify(["-y", "open-memex", "mcp"]);
+  } catch {
+    pcOk = false;
+  }
+  ok("mcp --print-config copilot pins the registry-matchable npx form",
+    pc.code === 0 && pcOk, (pc.err || pc.out).slice(0, 160));
+  r = cliRaw(["init", "--client", "copilot", "--yes"], PROJ, durableEnv);
+  let cpOk = false;
+  let cpDetail = (r.err || r.out).slice(0, 160);
+  if (r.code === 0 && fs.existsSync(cpFile)) {
+    const doc = JSON.parse(fs.readFileSync(cpFile, "utf8")) as { mcpServers?: Record<string, any> };
+    const entry = doc.mcpServers?.["open-memex"];
+    cpOk = entry?.type === "local"
+      && entry?.command === "npx"
+      && JSON.stringify(entry?.args) === JSON.stringify(["-y", "open-memex", "mcp"])
+      && entry?.tools?.includes("*");
+    cpDetail = JSON.stringify(entry ?? doc).slice(0, 160);
+  }
+  ok("init --client copilot writes the npx entry despite a durable bin", cpOk, cpDetail);
+  r = cliRetry(["doctor"], PROJ);
+  ok("doctor", r.code === 0 && /All checks passed/.test(r.out), (r.err || r.out).slice(0, 200));
+  r = cli(["uninstall", "--client", "copilot", "--yes"], PROJ);
+  let removedOk = false;
+  if (r.code === 0 && fs.existsSync(cpFile)) {
+    const doc = JSON.parse(fs.readFileSync(cpFile, "utf8")) as { mcpServers?: Record<string, unknown> };
+    removedOk = !doc.mcpServers?.["open-memex"];
+  } else if (r.code === 0) {
+    removedOk = true;
+  }
+  ok("uninstall --client copilot removes the server entry", removedOk, (r.err || r.out).slice(0, 160));
+  // Issue #110's silent failure: instructions tell the agent to call memory_*
+  // tools while no Copilot MCP entry exists. doctor must name it, not pass.
+  const cpInstr = path.join(TESTENV.COPILOT_HOME, "copilot-instructions.md");
+  fs.mkdirSync(TESTENV.COPILOT_HOME, { recursive: true });
+  fs.writeFileSync(cpInstr, "<!-- open-memex -->\n# OpenMemex memory\n");
+  r = cliRetry(["doctor"], PROJ);
+  ok("doctor flags Copilot instructions with no MCP entry",
+    r.code !== 0 && /copilot-mcp: Copilot instructions/.test(r.out), (r.err || r.out).slice(0, 300));
+  fs.rmSync(cpInstr, { force: true });
+}
 
 // ---------- 11. MCP: all 11 tools + session-start instructions ----------
 console.log("== MCP tools ==");

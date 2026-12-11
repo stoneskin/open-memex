@@ -493,16 +493,48 @@ ok("init --client vscode --yes", r.code === 0 && fs.existsSync(path.join(PROJ, "
 // — correctly — flag instructions that promise tools with no server wired.
 {
   const cpFile = path.join(TESTENV.COPILOT_HOME, "mcp-config.json");
-  r = cli(["init", "--client", "copilot", "--yes"], PROJ);
+  // D103: a durable global install must NOT change the Copilot launch form —
+  // only `npx -y open-memex mcp` carries the registry fingerprint, so pin the
+  // entry with a fake durable `open-memex` on PATH.
+  const fakeBin = path.join(T, "fakebin");
+  fs.mkdirSync(fakeBin, { recursive: true });
+  fs.writeFileSync(
+    path.join(fakeBin, process.platform === "win32" ? "open-memex.cmd" : "open-memex"),
+    process.platform === "win32" ? "@echo off\n" : "#!/bin/sh\n",
+  );
+  // Windows env keys are case-insensitive but spread keeps the OS spelling
+  // ("Path"), so replace the real key rather than adding a duplicate "PATH"
+  // (a duplicate-case key makes the child's PATH just fakeBin, losing node).
+  const pathKey = Object.keys(TESTENV).find((k) => k.toLowerCase() === "path") ?? "PATH";
+  const durableEnv = {
+    ...TESTENV,
+    [pathKey]: fakeBin + path.delimiter + (TESTENV[pathKey] ?? ""),
+  };
+  const pc = cliRaw(["mcp", "--print-config", "copilot"], PROJ, durableEnv);
+  let pcOk = false;
+  try {
+    const doc = JSON.parse(pc.out) as { mcpServers?: Record<string, any> };
+    const entry = doc.mcpServers?.["open-memex"];
+    pcOk = entry?.command === "npx"
+      && JSON.stringify(entry?.args) === JSON.stringify(["-y", "open-memex", "mcp"]);
+  } catch {
+    pcOk = false;
+  }
+  ok("mcp --print-config copilot pins the registry-matchable npx form",
+    pc.code === 0 && pcOk, (pc.err || pc.out).slice(0, 160));
+  r = cliRaw(["init", "--client", "copilot", "--yes"], PROJ, durableEnv);
   let cpOk = false;
   let cpDetail = (r.err || r.out).slice(0, 160);
   if (r.code === 0 && fs.existsSync(cpFile)) {
     const doc = JSON.parse(fs.readFileSync(cpFile, "utf8")) as { mcpServers?: Record<string, any> };
     const entry = doc.mcpServers?.["open-memex"];
-    cpOk = entry?.type === "local" && Array.isArray(entry?.args) && entry?.tools?.includes("*");
+    cpOk = entry?.type === "local"
+      && entry?.command === "npx"
+      && JSON.stringify(entry?.args) === JSON.stringify(["-y", "open-memex", "mcp"])
+      && entry?.tools?.includes("*");
     cpDetail = JSON.stringify(entry ?? doc).slice(0, 160);
   }
-  ok("init --client copilot writes ~/.copilot/mcp-config.json", cpOk, cpDetail);
+  ok("init --client copilot writes the npx entry despite a durable bin", cpOk, cpDetail);
   r = cliRetry(["doctor"], PROJ);
   ok("doctor", r.code === 0 && /All checks passed/.test(r.out), (r.err || r.out).slice(0, 200));
   r = cli(["uninstall", "--client", "copilot", "--yes"], PROJ);

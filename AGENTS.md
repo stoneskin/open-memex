@@ -76,6 +76,8 @@ server entry to the editor's user-level config instead (VS Code / Cursor; D45)
 or the opencode native plugin entry into ~/.config/opencode/opencode.json (D46);
 copilot wiring is user-level by design (~/.copilot/mcp-config.json or
 $COPILOT_HOME, the file Copilot CLI and VS Code's Copilot harness both read;
+the entry always launches `npx -y open-memex mcp` — only that form carries the
+registry fingerprint, a bare bin cannot match a Registry-only org allowlist;
 --global changes nothing there — D103);
 resolves the server command
 at init time — npx fallback when no durable bin is on PATH, D17),

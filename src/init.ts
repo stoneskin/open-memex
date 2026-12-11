@@ -600,6 +600,19 @@ function writeVisualStudioMcpJson(root: string, force: boolean): string | null {
 }
 
 /**
+ * D103: Copilot's entry must be registry-fingerprintable. GitHub's MCP
+ * registry SDK fingerprints `npx -y open-memex mcp` as
+ * `v1:package:npm:open-memex`; a bare `open-memex` binary has no fingerprint,
+ * so a Registry-only organization allowlist can never match a durable global
+ * install. The entry therefore always uses the npx form, even when a durable
+ * bin exists. The fingerprint is version-independent, so npx floating to
+ * latest keeps verifying across releases (tradeoff accepted 2026-12-10).
+ */
+export function resolveCopilotMcpCommand(): McpCommand {
+  return { command: "npx", args: ["-y", "open-memex", "mcp"], durable: false };
+}
+
+/**
  * D103: GitHub Copilot CLI / VS Code's Copilot harness — one user-level
  * `mcp-config.json` (`mcpServers` object, `type: "local"`). There is no
  * per-project file to write: Copilot loads the user config in every folder
@@ -609,7 +622,7 @@ function writeVisualStudioMcpJson(root: string, force: boolean): string | null {
  */
 function writeCopilotMcpJson(force: boolean): string | null {
   const file = copilotMcpConfigPath();
-  const mc = resolveMcpCommand();
+  const mc = resolveCopilotMcpCommand();
   const entry = {
     type: "local",
     command: mc.command,
@@ -618,7 +631,8 @@ function writeCopilotMcpJson(force: boolean): string | null {
   };
   const written = writeServerEntryFile(file, "mcpServers", entry, force, true);
   if (written) {
-    warnNonDurable(mc.durable);
+    // No warnNonDurable here: npx is deliberate, not a fallback (D103).
+    console.log(`  i launches \`npx -y open-memex mcp\` — the registry-matchable form (a bare binary has no fingerprint).`);
     console.log(`  i user-level config — Copilot CLI and VS Code's Copilot harness read it in every project.`);
   }
   return written;

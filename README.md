@@ -378,11 +378,13 @@ open-memex init --client copilot
 Writes the server to the user-level `~/.copilot/mcp-config.json` — the file
 Copilot CLI and VS Code's Copilot harness (the default harness in recent VS Code)
 both read, in every project. There is no per-project Copilot file, so `--global`
-changes nothing here. If your organization's MCP registry policy blocks local
-stdio servers, the entry stays configured but Copilot refuses to start it;
-`open-memex doctor` reports that state, and the agent instructions `init` writes
+changes nothing here. The entry always launches **`npx -y open-memex mcp`**:
+only that form carries the registry fingerprint (`v1:package:npm:open-memex`)
+that a Registry-only organization allowlist can match — a bare `open-memex`
+binary has none, even after `npm i -g open-memex`. If an organization's MCP
+registry policy still blocks the server, the agent instructions `init` writes
 tell the agent to use the CLI (`open-memex list --scope both`, `open-memex
-search …`) as the fallback.
+search …`) as the fallback, and `open-memex doctor` reports the block.
 
 **Codex:** no `init` client yet — add the server manually via
 `open-memex mcp --print-config` as a starting point (`[mcp_servers]` in
@@ -453,7 +455,8 @@ Everything `init` writes, in one place:
     `--instructions project` writes `.github/copilot-instructions.md` in the
     repo instead, for teams where everyone uses open-memex).
   - GitHub Copilot CLI / VS Code Copilot harness: an `open-memex` entry in
-    the user-level `~/.copilot/mcp-config.json` (`$COPILOT_HOME` when set).
+    the user-level `~/.copilot/mcp-config.json` (`$COPILOT_HOME` when set),
+    launching `npx -y open-memex mcp` (the registry-matchable form).
   - Visual Studio: `.mcp.json` next to your solution.
   - Agent Skill: a `skills/open-memex/` folder for VS Code
     (`~/.copilot/skills/`), Cursor (`~/.cursor/skills/`), or opencode in

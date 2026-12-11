@@ -40,7 +40,7 @@ import { lintGraph } from "./graph/lint.ts";
 import { formatCurationAction, formatBatchSummary, formatBatchProposal } from "./curate.ts";
 import { undoCuration, undoBatch } from "./store/curate.ts";
 import { loadCurationFeedback, formatCurationFeedback } from "./store/curation-feedback.ts";
-import { resolveMcpCommand } from "./init.ts";
+import { resolveMcpCommand, resolveCopilotMcpCommand } from "./init.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -766,6 +766,7 @@ function printMcpConfig(client: string): never {
   const c = client.toLowerCase();
   // D17: resolve the server command the same way `init` does.
   const mc = resolveMcpCommand();
+  let deliberateNpx = false;
   if (c === "vscode") {
     console.log(
       JSON.stringify(
@@ -800,14 +801,19 @@ function printMcpConfig(client: string): never {
   } else if (c === "copilot" || c === "copilot-cli" || c === "github-copilot") {
     // D103: Copilot CLI and VS Code's Copilot harness both read the user-level
     // ~/.copilot/mcp-config.json ($COPILOT_HOME) — this is that file's shape.
+    // The launch form is always npx: only `npx -y open-memex mcp` carries the
+    // `v1:package:npm:open-memex` registry fingerprint a Registry-only org
+    // allowlist can match; a bare binary has none.
+    const cmc = resolveCopilotMcpCommand();
+    deliberateNpx = true;
     console.log(
       JSON.stringify(
         {
           mcpServers: {
             "open-memex": {
               type: "local",
-              command: mc.command,
-              args: mc.args,
+              command: cmc.command,
+              args: cmc.args,
               tools: ["*"],
             },
           },
@@ -819,6 +825,10 @@ function printMcpConfig(client: string): never {
     console.error(
       `\n# note: Copilot CLI and VS Code's Copilot harness read the user-level ` +
         `\`~/.copilot/mcp-config.json\` ($COPILOT_HOME). \`open-memex init --client copilot\` writes it.`,
+    );
+    console.error(
+      `# npx is deliberate: \`npx -y open-memex mcp\` is the registry-matchable launch form; ` +
+        `a bare \`open-memex\` command has no registry fingerprint.`,
     );
   } else if (c === "opencode") {
     // D16: opencode as a plain MCP consumer (alternative to the native plugin).
@@ -858,7 +868,7 @@ function printMcpConfig(client: string): never {
     console.error(`unknown client "${client}" (vscode|cursor|claude|opencode|visualstudio|copilot)`);
     process.exit(1);
   }
-  if (!mc.durable) {
+  if (!mc.durable && !deliberateNpx) {
     console.error(
       `\n# note: no durable \`open-memex\` on PATH — snippet uses npx. \`npm i -g open-memex\` for faster startup.`,
     );

@@ -258,7 +258,7 @@ open-memex init --client visualstudio
 open-memex init --client copilot
 ```
 
-把服务器写进用户级 `~/.copilot/mcp-config.json`（设置了 `$COPILOT_HOME` 就用它）——Copilot CLI 和 VS Code 的 Copilot harness（近版 VS Code 的默认 harness）在每个项目里读的都是这个文件。Copilot 没有项目级配置文件，所以这里的 `--global` 不改变任何东西。如果贵组织的 MCP registry 策略禁止本地 stdio 服务器，条目会保留但 Copilot 拒绝启动它；`open-memex doctor` 会报告这种状态，`init` 写进指令里的内容也会让助手在工具缺失时退回 CLI（`open-memex list --scope both`、`open-memex search …`）。
+把服务器写进用户级 `~/.copilot/mcp-config.json`（设置了 `$COPILOT_HOME` 就用它）——Copilot CLI 和 VS Code 的 Copilot harness（近版 VS Code 的默认 harness）在每个项目里读的都是这个文件。Copilot 没有项目级配置文件，所以这里的 `--global` 不改变任何东西。条目始终以 **`npx -y open-memex mcp`** 启动：只有这个形式带有 registry 指纹（`v1:package:npm:open-memex`），只放行 registry 服务器的组织 allowlist 才可能匹配——裸 `open-memex` 命令没有指纹，即使 `npm i -g open-memex` 装了全局也一样。如果组织 MCP registry 策略仍然拦截服务器，`init` 写进指令的内容会让助手退回 CLI（`open-memex list --scope both`、`open-memex search …`），`open-memex doctor` 也会报告拦截状态。
 
 **Codex**：暂时没有 `init` 客户端——用 `open-memex mcp --print-config` 的输出手动加服务器（`config.toml` 里的 `[mcp_servers]`，或 `codex mcp add`）。
 
@@ -297,7 +297,7 @@ open-memex uninstall --yes
 - **编辑器接线**（由 `open-memex uninstall` 移除）：
   - opencode：一条 `"plugin"` 条目（opencode 1）和一条 `"plugins"` 条目（opencode 2），并入 `~/.config/opencode/opencode.json`（或 `.jsonc`）。改名之前遗留的 `my-o-memory` 旧条目会同时被清掉。
   - VS Code / Cursor：用户级或项目级 MCP 配置里的一条 `open-memex` 服务器条目，外加 Copilot 指令文件里的一段 open-memex 内容（默认是用户级 `~/.copilot/copilot-instructions.md`；`--instructions project` 改为写进仓库的 `.github/copilot-instructions.md`，适合团队全员都用 open-memex 的情况）。
-  - GitHub Copilot CLI / VS Code Copilot harness：用户级 `~/.copilot/mcp-config.json`（设置了 `$COPILOT_HOME` 就用它）里的一条 `open-memex` 条目。
+  - GitHub Copilot CLI / VS Code Copilot harness：用户级 `~/.copilot/mcp-config.json`（设置了 `$COPILOT_HOME` 就用它）里的一条 `open-memex` 条目，以 `npx -y open-memex mcp` 启动（可被 registry 匹配的形式）。
   - Visual Studio：solution 旁边的 `.mcp.json`。
   - Agent Skill：VS Code / Copilot CLI（`~/.copilot/skills/`）、Cursor（`~/.cursor/skills/`）或 per-project MCP 模式下的 opencode（`~/.config/opencode/skills/`）各自一个 `skills/open-memex/` 文件夹。
 - **你的仓库**：什么都不写。只有你明确运行 `submit` 时（见团队工作流），文件才会落进仓库——且只是本地提交，永不自动推送。

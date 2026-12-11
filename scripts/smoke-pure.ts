@@ -38,7 +38,7 @@ import {
   formatCaptureDropBlock,
 } from "../src/capture/handoff.ts";
 import { LENGTH_NUDGE_CHARS, lengthNudge } from "../src/capture/length.ts";
-import { userMcpConfigPath, mergeServerEntry, detectInstalledClients, mergePluginEntry, mergeV2PluginEntry, removeV2PluginEntry, opencodeGlobalConfigPath, printManualEntryHint, parseJsonConfig, removeServerEntry, removePluginEntry, removeInstructionsSection, LEGACY_PACKAGE_NAME, shouldInstallSkill, copilotHome, copilotMcpConfigPath, copilotInstructionsPath, normalizeClient, skillTargetDir } from "../src/init.ts";
+import { userMcpConfigPath, mergeServerEntry, detectInstalledClients, mergePluginEntry, mergeV2PluginEntry, removeV2PluginEntry, opencodeGlobalConfigPath, printManualEntryHint, parseJsonConfig, removeServerEntry, removePluginEntry, removeInstructionsSection, LEGACY_PACKAGE_NAME, shouldInstallSkill, copilotHome, copilotMcpConfigPath, copilotInstructionsPath, normalizeClient, skillTargetDir, resolveCopilotMcpCommand } from "../src/init.ts";
 import { z } from "zod";
 import { memoryAddArgs } from "../src/tools/ops.ts";
 import { dataRootPath, homeOverride } from "../src/paths.ts";
@@ -918,6 +918,9 @@ ok("copilot $COPILOT_HOME wins over ~/.copilot", copilotHome("/h", "/custom") ==
   && copilotMcpConfigPath("/h", "/custom") === path.join("/custom", "mcp-config.json")
   && copilotInstructionsPath("/h", "/custom") === path.join("/custom", "copilot-instructions.md"));
 ok("copilot defaults to ~/.copilot", copilotMcpConfigPath("/h", "") === path.join("/h", ".copilot", "mcp-config.json"));
+ok("copilot launch form is always the registry-matchable npx form",
+  resolveCopilotMcpCommand().command === "npx"
+  && JSON.stringify(resolveCopilotMcpCommand().args) === JSON.stringify(["-y", "open-memex", "mcp"]));
 ok("copilot client aliases normalize", normalizeClient("copilot-cli") === "copilot"
   && normalizeClient("GitHub-Copilot") === "copilot"
   && normalizeClient("visual-studio") === "visualstudio");

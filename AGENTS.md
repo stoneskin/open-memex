@@ -35,7 +35,7 @@ npm run typecheck                                    # tsc --noEmit — the only
 npm run cli -- where | list | search "q" | add ... | forget <id> | reindex
 npm run cli -- useful <id...>                            # D77-L2: explicit useful signal + cumulative counters
 npm run cli -- <command> --help                          # per-command help (AI assistants discover flags this way)
-npm run cli -- sync-status                                  # last sync time/kind + outbox drafts + repo review states + uncommitted files + D77 reuse report + zones distribution (D101)
+npm run cli -- sync-status                                  # last sync time/kind + outbox drafts + repo review states + uncommitted files + D77 reuse report + zones distribution (D101) + auto-capture pool distribution (D105)
 npm run cli -- zones [--query "..."]                        # zones v1 (observation-only, D101): zone distribution per scope, useful-interval histogram, staging recall@5, review queue, consolidation proposals — computed, NOT injected; `zones pin|unpin|confirm <id...>` for the human decisions
 npm run cli -- inventory [--format text|json|html] [--scope both]  # what is remembered, in the open (D68); personal-bearing output refused inside a git worktree without --allow-personal
 npm run cli -- audit [--scope project|personal|both]            # memory health: near-dup pairs, stale actives, broken chains, personal-in-repo, expired working-state notes (read-only)
@@ -229,6 +229,17 @@ hook today, so the write path is instruction + tool; the tool description,
 the surfaced block, the MCP handshake, `init` instructions and the skill must
 keep saying the same thing.
 
+**Auto-capture pool (D105, spec `docs/design/auto-capture.md`) — staged, never saved.**
+One `pending_candidates` table in `capture-pool.db` at the data root (beside
+`working-state/`, outside every scope tree; `src/capture/{pool,rules,checkpoint}.ts`).
+Candidates are not memories until a human accepts them: never injected, never
+searched, never D77-counted, and no auto-save of any class in v1 (observation
+first, §9 — the class-1 flip needs its own gate). The pool DB is separate from
+`index.db` so a rebuild cannot drop pending rows. Slice 1 is the core only:
+trigger wiring waits on the A1 live probe (`scripts/auto-capture-probe.ts`),
+announcement/review/organizer are slices 2–4. Rules are pure and fixture-pinned;
+a pattern that fires wrongly is fixed in the rule, never with a model call.
+
 **Knowledge graph (D91, §20 deterministic half) — derived, never a source.** `src/store/graph.ts`
 owns `graph_edges`/`graph_meta` (created `IF NOT EXISTS` outside the versioned
 schema, like D77's counters — the graph is rebuildable and disposable). Pure
@@ -257,7 +268,7 @@ through the normal flow, not write them.
 
 `docs/V2-DESIGN.md` is the frozen protocol v0.2 (decisions settled through D96 — log in `docs/design/decisions.md`; open questions tracked at the end of the doc). Per its §12:
 AGENTS.md answers "how should AI work here"; the design doc answers "why is it
-built this way" (principles, iron rules, the append-only decision log in `docs/design/decisions.md`, currently D1–D104). Before changing
+built this way" (principles, iron rules, the append-only decision log in `docs/design/decisions.md`, currently D1–D105). Before changing
 architecture, scope semantics, lifecycle, or the protocol surface (frontmatter
 schema, MCP tools, CLI contract), read the relevant design section — the decision
 log records what was already considered and rejected.

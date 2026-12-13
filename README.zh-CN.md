@@ -681,6 +681,8 @@ open-memex zones [--query "..."]   # 三层 zones，只观察不干预（D101）
 open-memex zones pin <id...>       # 置顶：人定的 Hot 常驻，写进 frontmatter（重建后仍在）
 open-memex zones unpin <id...>     # 取消置顶：回到凭证据的常驻
 open-memex zones confirm <id...>   # 确认 short-term → long-term Knowledge（由人断言 verified bar）
+# auto-capture 池（D105，开发中）：sync-status 显示已暂存候选的分布——
+# 只观察、不自动保存，尚未接 session 事件
 open-memex migrate --to-v2 [--dry-run]   # v1 数据 → v2（把 user 作用域改名为 personal）
 ```
 

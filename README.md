@@ -1082,6 +1082,8 @@ open-memex zones [--query "..."]   # three-tier zones, observation-only (D101): 
 open-memex zones pin <id...>       # pin: Hot resident by human intent, stored in frontmatter (survives rebuilds)
 open-memex zones unpin <id...>     # unpin: back to evidence-earned residence
 open-memex zones confirm <id...>   # confirm short-term → long-term Knowledge (verified bar asserted by a human)
+# auto-capture pool (D105, in development): sync-status shows the staged-candidate
+# distribution — observation-only, nothing auto-saved, not yet wired to session events
 open-memex migrate --to-v2 [--dry-run]   # v1 data → v2 (renames user scope to personal)
 ```
 

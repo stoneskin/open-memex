@@ -35,6 +35,28 @@ function loadDatabase(): AnyDatabaseCtor {
 
 let _db: AnyDatabase | null = null;
 
+/**
+ * Open a SQLite database on the common backend subset (bun:sqlite inside
+ * opencode, better-sqlite3 under Node) with the shared pragmas. The index
+ * (`db()` below) is one caller; the auto-capture pool (D105,
+ * src/capture/pool.ts) is another — it lives in its own file at the data
+ * root, outside the rebuildable index. This stays the only place that
+ * resolves a driver: no other module imports better-sqlite3 / bun:sqlite.
+ */
+export function openDatabase(dbPath: string): AnyDatabase {
+  const Database = loadDatabase();
+  const d = new Database(dbPath);
+  d.exec("PRAGMA journal_mode = WAL;");
+  // Multiple processes share these databases (CLI, one MCP server per
+  // editor, the opencode plugin). Without a busy timeout, bun:sqlite
+  // defaults to 0 — any overlapping write fails instantly. 5s matches the
+  // tolerance better-sqlite3 was already giving the CLI/MCP side (D57).
+  d.exec("PRAGMA busy_timeout = 5000;");
+  d.exec("PRAGMA synchronous = NORMAL;");
+  d.exec("PRAGMA foreign_keys = ON;");
+  return d;
+}
+
 const TABLE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS memories (
   id           TEXT PRIMARY KEY,
@@ -238,16 +260,7 @@ function rebuildIndexSchema(d: AnyDatabase): void {
 export function db(): AnyDatabase {
   if (_db) return _db;
   const { indexDb } = paths();
-  const Database = loadDatabase();
-  const d = new Database(indexDb);
-  d.exec("PRAGMA journal_mode = WAL;");
-  // Multiple processes share this index (CLI, one MCP server per editor,
-  // the opencode plugin). Without a busy timeout, bun:sqlite defaults to
-  // 0 — any overlapping write fails instantly. 5s matches the tolerance
-  // better-sqlite3 was already giving the CLI/MCP side (D57).
-  d.exec("PRAGMA busy_timeout = 5000;");
-  d.exec("PRAGMA synchronous = NORMAL;");
-  d.exec("PRAGMA foreign_keys = ON;");
+  const d = openDatabase(indexDb);
   // D87: a stale on-disk table predates columns that TABLE_SCHEMA's partial
   // index references (D85's idx_memories_alias needs alias/target, added by
   // D81). CREATE TABLE IF NOT EXISTS adds no columns to an existing table,

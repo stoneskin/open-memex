@@ -1681,6 +1681,127 @@ console.log("== D104: memoryDir + unsubmit ==");
   ok("bare unsubmit fails with usage", r.code !== 0 && /open-memex unsubmit <id>/.test(r.out + r.err), (r.out + r.err).slice(0, 200));
 }
 
+// ---------- 14. D105: auto-capture pool core (slice 1) ----------
+console.log("== D105: auto-capture pool core (slice 1) ==");
+{
+  const poolProj = mkproj("poolproj");
+  const poolScope = "project__pooltest__0123456789ab";
+  // Store-level checks run in a child process importing src/ directly
+  // (the checkpoint is not wired to any host event in slice 1, and
+  // there is no CLI verb for staging yet — slice 2/3 add those).
+  const child = path.join(T, "pool-child.mjs");
+  fs.writeFileSync(child, `
+import { stageTurnCheckpoint } from ${JSON.stringify(pathToFileURL(path.join(REPO, "src", "capture", "checkpoint.ts")).href)};
+import { listPending, getCandidate, markAccepted, markDeclined, markMerged, undoToPending, poolDistribution, capturePoolDbPath, closePoolDb } from ${JSON.stringify(pathToFileURL(path.join(REPO, "src", "capture", "pool.ts")).href)};
+const out = {};
+out.baseline = poolDistribution();
+const turn = {
+  userText: "We decided the pooltestzebra rollout goes through the batch review first.",
+  toolCalls: [{ id: "tc1", name: "bash", args: { command: "git commit -m 'feat: pool'" }, success: true }],
+  gitDiffStat: " src/cli.ts | 4 ++--\\n 1 file changed, 2 insertions(+), 2 deletions(-)",
+};
+out.first = stageTurnCheckpoint({ sessionId: "s-pool-1", scope: ${JSON.stringify(poolScope)}, turnNo: 1, turn, redactPatterns: [] });
+out.second = stageTurnCheckpoint({ sessionId: "s-pool-1", scope: ${JSON.stringify(poolScope)}, turnNo: 1, turn, redactPatterns: [] });
+out.pending = listPending({ scope: ${JSON.stringify(poolScope)} }).map((c) => ({
+  id: c.id, source: c.source, triageClass: c.triageClass, proposedRoute: c.proposedRoute,
+  evidence: c.evidence, status: c.status, text: c.text,
+}));
+const [a, b, c] = out.pending;
+out.transitions = {
+  decline: markDeclined(a.id),
+  declineAgain: markDeclined(a.id),
+  accept: markAccepted(b.id),
+  merge: markMerged(c.id, "01TARGETMEMORYID0000000000"),
+  mergedInto: getCandidate(c.id)?.mergedInto,
+  undoDeclined: undoToPending(a.id),
+  undoAccepted: undoToPending(b.id),
+  undoMerged: undoToPending(c.id),
+  undoPending: undoToPending(a.id),
+  afterUndo: [a, b, c].map((x) => { const g = getCandidate(x.id); return g.status + ":" + String(g.mergedInto); }),
+};
+// Redaction at staging: a secret in a decision sentence is masked
+// before it ever lands in the pool.
+out.redacted = stageTurnCheckpoint({
+  sessionId: "s-pool-1", scope: ${JSON.stringify(poolScope)}, turnNo: 2,
+  turn: { userText: "We decided the staging key sk-1234567890abcdefghij1234567890 stays in the vault." },
+  redactPatterns: [],
+});
+out.redactedText = listPending({ scope: ${JSON.stringify(poolScope)} })
+  .map((x) => x.text).find((t) => t.includes("staging key")) ?? "";
+out.dist = poolDistribution();
+out.poolPath = capturePoolDbPath();
+closePoolDb();
+console.log(JSON.stringify(out));
+`, "utf8");
+  const childEnv = { ...TESTENV };
+  delete childEnv.OPEN_MEMEX_HOME;
+  const childOut = execFileSync("node", ["--experimental-strip-types", child], {
+    cwd: poolProj, env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+  const P = JSON.parse(childOut.trim().split("\n").pop() as string);
+
+  ok("pool checkpoint stages decision + tool-call + diff candidates",
+    P.first.stagedIds.length === 3 &&
+      P.first.stagedByClass[1] === 2 && P.first.stagedByClass[3] === 1,
+    JSON.stringify(P.first));
+  ok("re-staging the same turn is idempotent (exact-duplicate skip)",
+    P.second.stagedIds.length === 0 && P.second.skippedDuplicates === 3,
+    JSON.stringify(P.second));
+  ok("pending rows carry source/class/route/evidence",
+    P.pending.some((c: any) => c.source === "decision-sentence" && c.triageClass === 1 && c.proposedRoute === "agents-md" && c.evidence.kind === "turn") &&
+      P.pending.some((c: any) => c.source === "tool-call" && c.evidence.ref === "tc1") &&
+      P.pending.some((c: any) => c.source === "git-diff" && c.triageClass === 3),
+    JSON.stringify(P.pending));
+  ok("status transitions apply once, re-apply is a no-op",
+    P.transitions.decline === true && P.transitions.declineAgain === false &&
+      P.transitions.accept === true && P.transitions.merge === true &&
+      P.transitions.mergedInto === "01TARGETMEMORYID0000000000",
+    JSON.stringify(P.transitions));
+  ok("undo flips decided rows back to pending and clears merged_into",
+    P.transitions.undoDeclined && P.transitions.undoAccepted && P.transitions.undoMerged &&
+      P.transitions.undoPending === false &&
+      P.transitions.afterUndo.every((s: string) => s === "pending:null"),
+    JSON.stringify(P.transitions));
+  ok("candidate text is redacted before staging",
+    P.redacted.stagedIds.length === 1 &&
+      !P.redactedText.includes("sk-1234567890abcdefghij1234567890") &&
+      P.redactedText.includes("sk-1"),
+    P.redactedText);
+  const scopeCount = (d: any) =>
+    (d.pendingByScope.find((s: any) => s.scope === poolScope)?.pending ?? 0) as number;
+  ok("distribution counts pending per scope (delta over baseline)",
+    scopeCount(P.dist) - scopeCount(P.baseline) === 4,
+    JSON.stringify(P.dist.pendingByScope));
+  ok("pool database lives at the data root, outside memories/",
+    P.poolPath === path.join(TESTENV.MY_O_MEMORY_HOME as string, "capture-pool.db") &&
+      fs.existsSync(P.poolPath),
+    P.poolPath);
+
+  // Candidates are not memories: invisible to search.
+  r = cli(["search", "pooltestzebra"], poolProj);
+  ok("staged candidate is not searchable",
+    !r.out.includes("pooltestzebra rollout"), r.out.slice(0, 300));
+
+  // sync-status pool block (§9 observation surface).
+  r = cli(["sync-status"], poolProj);
+  ok("sync-status shows the pool block with scope counts",
+    /Auto-capture pool \(D105, observation-only — staged, NOT saved\)/.test(r.out) &&
+      new RegExp(`${poolScope}: 4`).test(r.out) &&
+      /oldest pending:/.test(r.out),
+    r.out.slice(-600));
+
+  // Pool survives an index rebuild: delete index.db, reindex from
+  // Markdown, pool rows are untouched (separate database, D77 pattern).
+  for (const suffix of ["", "-wal", "-shm"]) {
+    fs.rmSync(path.join(TESTENV.MY_O_MEMORY_HOME as string, `index.db${suffix}`), { force: true });
+  }
+  r = cli(["reindex"], poolProj);
+  ok("reindex after index deletion succeeds", r.code === 0, (r.err || r.out).slice(0, 200));
+  r = cli(["sync-status"], poolProj);
+  ok("pool pending rows survive the index rebuild",
+    new RegExp(`${poolScope}: 4`).test(r.out), r.out.slice(-600));
+}
+
 console.log("\n================ SUMMARY ================");
 console.log(`pass: ${pass}, fail: ${fail}`);
 if (failures.length) { console.log("failed tests:"); for (const f of failures) console.log("  - " + f); }

@@ -69,6 +69,8 @@ import {
 import { formatZoneReport, type ZoneReportData } from "../src/zones/report.ts";
 import { findSemanticCandidates, candidatePairKey, CANDIDATE_CAP_DEFAULT } from "../src/graph/candidates.ts";
 import type { GraphNode, GraphEdge } from "../src/graph/extract.ts";
+import { extractCandidates, CAPTURE_PARAMS } from "../src/capture/rules.ts";
+import { formatPoolReport, pendingAgeLabel, EMPTY_POOL_DISTRIBUTION } from "../src/capture/pool-report.ts";
 
 console.log("== jsonc parsing + config invariants (P0) ==");
 {
@@ -2318,6 +2320,164 @@ console.log("== D101 zones v1 (observation-only): policy (§10 acceptance) ==");
     summary.includes("staged working set (this project, computed — NOT injected, observation only): 1") &&
       !summary.includes("warm memory") &&
       !/… and \d+ more/.test(summary));
+}
+
+console.log("== D105 auto-capture Layer A rules (slice 1) ==");
+{
+  const ctx = { scope: "project__demo__abc123abc123", turnNo: 3 };
+  const kinds = (r: ReturnType<typeof extractCandidates>) =>
+    r.candidates.map((c) => `${c.source}/c${c.triageClass}/${c.proposedRoute}`);
+
+  // Decision sentence (user) → class 1, AGENTS.md route.
+  let r = extractCandidates(
+    { userText: "We decided to use SQLite for the pool. Let's move on." },
+    ctx,
+  );
+  ok("decision sentence stages class 1 -> agents-md",
+    kinds(r).includes("decision-sentence/c1/agents-md"), JSON.stringify(kinds(r)));
+
+  // Chinese decision + rule.
+  r = extractCandidates({ userText: "定下来：以后都走 PR，不直接推 main。" }, ctx);
+  ok("Chinese decision stages class 1",
+    r.candidates.some((c) => c.source === "decision-sentence" && c.triageClass === 1),
+    JSON.stringify(kinds(r)));
+
+  // Question decides nothing; bare 以后 / don't worry must not fire.
+  r = extractCandidates({ userText: "Should we switch to Postgres? 以后再说吧。Don't worry about it." }, ctx);
+  ok("question + 以后再说 + don't worry stage no class 1",
+    !r.candidates.some((c) => c.triageClass === 1), JSON.stringify(kinds(r)));
+
+  // Correction + preference are user-voice only.
+  r = extractCandidates({ userText: "That's wrong, the port is 8080 not 8000. I prefer tabs over spaces." }, ctx);
+  ok("correction stages class 1 -> scope default",
+    kinds(r).includes("decision-sentence/c1/project"), JSON.stringify(kinds(r)));
+  ok("preference stages class 1 -> personal",
+    kinds(r).includes("decision-sentence/c1/personal"), JSON.stringify(kinds(r)));
+  r = extractCandidates({ assistantText: "That's wrong of me; I prefer the other approach here." }, ctx);
+  ok("assistant correction/preference narration stages nothing",
+    r.candidates.length === 0, JSON.stringify(kinds(r)));
+
+  // Gotcha from assistant text → class 1 agents-md.
+  r = extractCandidates(
+    { assistantText: "Turns out the driver segfaults below Node 22.14 with no diagnostic." },
+    ctx,
+  );
+  ok("gotcha stages class 1 -> agents-md",
+    kinds(r).includes("decision-sentence/c1/agents-md"), JSON.stringify(kinds(r)));
+
+  // Substantive user statement, no decision → class 3 ask (default bucket).
+  r = extractCandidates(
+    { userText: "The staging environment mirrors production data every night at 2am and the refresh takes about forty minutes to finish." },
+    ctx,
+  );
+  ok("substantive user statement stages class 3 user-text",
+    kinds(r).join() === "user-text/c3/project", JSON.stringify(kinds(r)));
+
+  // Short prompt / pure question → no user-text candidate; question
+  // turn gets the single class-2 audit row.
+  r = extractCandidates({ userText: "why is the build slow?" }, ctx);
+  ok("question turn stages one class-2 audit row -> discard",
+    kinds(r).join() === "user-text/c2/discard", JSON.stringify(kinds(r)));
+
+  // Repo-affecting tool calls → class 1; chatter stages nothing alone.
+  r = extractCandidates(
+    {
+      toolCalls: [
+        { id: "t1", name: "bash", args: { command: "git commit -m 'feat: pool'" }, success: true },
+        { id: "t2", name: "read", args: { filePath: "src/cli.ts" }, success: true },
+        { id: "t3", name: "bash", args: { command: "npm install zod" }, success: true },
+      ],
+    },
+    ctx,
+  );
+  ok("git commit + npm install stage class 1 tool-call, read chatter does not",
+    r.candidates.length === 2 &&
+      r.candidates.every((c) => c.source === "tool-call" && c.triageClass === 1),
+    JSON.stringify(kinds(r)));
+
+  // Config-file write → class 1.
+  r = extractCandidates(
+    { toolCalls: [{ name: "edit", args: { filePath: "package.json" }, success: true }] },
+    ctx,
+  );
+  ok("config write stages class 1",
+    kinds(r).join() === "tool-call/c1/project", JSON.stringify(kinds(r)));
+
+  // Error + fix pair → class 1; error alone → nothing durable.
+  r = extractCandidates(
+    {
+      toolCalls: [
+        { id: "t1", name: "bash", args: { command: "npm run build" }, success: false, error: "tsc: type error" },
+        { id: "t2", name: "bash", args: { command: "npm run build" }, success: true },
+      ],
+    },
+    ctx,
+  );
+  ok("error+fix pair stages class 1 with fix evidence",
+    r.candidates.length === 1 && r.candidates[0].triageClass === 1 &&
+      r.candidates[0].evidence.ref === "t2",
+    JSON.stringify(r.candidates));
+  r = extractCandidates(
+    { toolCalls: [{ name: "bash", args: { command: "npm run build" }, success: false, error: "boom" }] },
+    ctx,
+  );
+  ok("error alone stages only the class-2 audit row",
+    kinds(r).join() === "tool-call/c2/discard", JSON.stringify(kinds(r)));
+
+  // Git diff stat: plain edits class 3, config touch class 1.
+  r = extractCandidates(
+    { gitDiffStat: " src/cli.ts | 10 ++++----\n 1 file changed, 6 insertions(+), 4 deletions(-)" },
+    ctx,
+  );
+  ok("plain diff stages class 3 git-diff",
+    kinds(r).join() === "git-diff/c3/project", JSON.stringify(kinds(r)));
+  r = extractCandidates(
+    { gitDiffStat: " package.json | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)" },
+    ctx,
+  );
+  ok("config diff stages class 1 git-diff",
+    kinds(r).join() === "git-diff/c1/project", JSON.stringify(kinds(r)));
+
+  // Personal scope default route; per-turn cap keeps class 1 first.
+  r = extractCandidates(
+    { gitDiffStat: " src/a.ts | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)" },
+    { scope: "personal", turnNo: 1 },
+  );
+  ok("personal scope defaults route to personal",
+    kinds(r).join() === "git-diff/c3/personal", JSON.stringify(kinds(r)));
+  const many = Array.from({ length: 30 }, (_, i) => `We decided option ${i} is the way forward here.`).join(" ");
+  r = extractCandidates({ userText: many }, ctx);
+  ok("per-turn cap holds and overflow is counted",
+    r.candidates.length === CAPTURE_PARAMS.maxCandidatesPerTurn && r.droppedByCap === 10,
+    `${r.candidates.length}/${r.droppedByCap}`);
+
+  // Pool report formatting (pure).
+  const empty = formatPoolReport({ ...EMPTY_POOL_DISTRIBUTION }).join("\n");
+  ok("empty pool report says nothing staged, nothing auto-saved",
+    /no candidates staged yet/.test(empty) && /NOT saved/.test(empty), empty);
+  const dist = formatPoolReport(
+    {
+      exists: true,
+      pendingTotal: 5,
+      pendingByScope: [
+        { scope: "project__demo__abc123abc123", pending: 3 },
+        { scope: "personal", pending: 2 },
+      ],
+      pendingByClass: { 1: 2, 2: 1, 3: 2 },
+      statusMix: { pending: 5, accepted: 1, declined: 1, merged: 0 },
+      oldestPendingAtMs: 1_000_000,
+    },
+    1_000_000 + 3 * 86_400_000,
+  ).join("\n");
+  ok("pool report shows per-scope/class counts, status mix, oldest age",
+    /pending: 5 \(project__demo__abc123abc123: 3, personal: 2\)/.test(dist) &&
+      /class 1: 2, class 2: 1, class 3: 2/.test(dist) &&
+      /oldest pending: 3d/.test(dist),
+    dist);
+  ok("pending age label: today / Nd / none",
+    pendingAgeLabel(1000, 2000) === "today" &&
+      pendingAgeLabel(0, 2 * 86_400_000) === "2d" &&
+      pendingAgeLabel(null, 0) === "none");
 }
 
 console.log(fails === 0 ? "\nALL PASS" : `\n${fails} FAILURES`);

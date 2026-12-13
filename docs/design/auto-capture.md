@@ -1,6 +1,6 @@
 # Auto-capture design
 
-Status: **DRAFT for review** — not approved, not built. Revised 2026-11-26 per thinktank review (standard tier, $0.13, verdict REVISE).
+Status: **DRAFT for review** — not approved, not built. Revised 2026-11-26 per thinktank review (standard tier, $0.13, verdict REVISE). Revised again 2026-12-13 per Stone's direction: staging moves to a **global pending pool** visible from any project, session-start notification replaces same-project wake, and a daily cron organizes the pool (§2.8, §7, §8). The capture side (rules, triage, exits) is unchanged.
 Date: 2026-11-26. Author: Muse.
 Parent: V2-DESIGN §18 item (7). Companion spec: `docs/design/three-tier-zones.md`
 (PR #85, merged 2026-11-26).
@@ -30,19 +30,33 @@ design depends on it — and its answer changes question 5.
 2. **Deterministic first, zero LLM in the capture path.** What happened is computed
    by rules. What it means is supplied by the agent already in the loop, or by the
    human at confirm time. No new model calls, no new auth, no new cost.
-3. **Staging is durable on disk.** The plugin dies with the opencode process. Any
-   candidate held only in memory is lost on quit — which is the most common way a
-   session ends. Idle checkpoints write to SQLite synchronously.
+3. **Staging is durable on disk, in one global pool.** The plugin dies with the
+   opencode process. Any candidate held only in memory is lost on quit — which is
+   the most common way a session ends. Idle checkpoints write synchronously to a
+   single global pending pool (§8), not to per-scope staging tables: the user
+   rotates across many projects and may not reopen the originating project for
+   weeks, so pending state must be visible from whichever project opens next.
 4. **No auto-save in v1.** Observe first (zones §8 precedent): compute, stage,
    report. The flip to auto-save of the clearly-valuable class needs its own gate.
-5. **Confirmation is batched, never per-item, never per-turn.**
+5. **Confirmation is batched, never per-item, never per-turn, and notification is
+   non-blocking.** Pending state is announced once at session start as a count
+   (§7); it never interrupts focused work, never expands unprompted, and ignoring
+   it costs nothing until expiry approaches.
 6. **Zones govern where saved items land.** An accepted candidate enters Warm, like
    any new memory (zones §3). Hot is earned by D77 evidence, never granted at
    capture time.
 7. **Every action undoable** (D78). Accept and decline are both reversible. A
    declined candidate leaves zero trace in the *memory index* and in the D77
-   retrieval counters — but its staging row is retained for the undo window
+   retrieval counters — but its pool row is retained for the undo window
    (§8), so 'zero trace' never means the row itself disappears.
+8. **No privacy isolation between one user's projects** (Stone, 2026-12-13).
+   All scopes belong to the same user on the same machine, so pending candidates
+   from every project share one pool with a scope label; there is no per-scope
+   staging separation to maintain. Routing (§6) still decides where an
+   *accepted* item lands — it just no longer governs where a *pending* item
+   waits. Side benefit: the pool lives at the global data root, so a project
+   memory directory that is later shared or committed never contains pending
+   personal candidates.
 
 ## §3 Q1 — End-session trigger: what opencode actually exposes
 
@@ -100,7 +114,7 @@ There is no single session-end moment, so v1 uses a ladder — each rung covers 
 cases the rung above misses:
 
 1. **`session.idle` — per-turn deterministic checkpoint (the workhorse).** On every
-   idle event, append that turn's "what happened" to the staging table (§8). One
+   idle event, append that turn's "what happened" to the global pool (§8). One
    SQLite write per turn, synchronous and durable; no LLM; no user-visible effect.
    This is what makes the design quit-proof for completed turns: by the time the
    user quits, everything from finished turns is already staged.
@@ -110,6 +124,13 @@ cases the rung above misses:
    write per turn), but it is real — the design is *not* quit-proof for the
    in-flight turn, and no rung below closes it. A3 tests the completed-turn case
    only.
+
+   Reliability ceiling (Stone, 2026-12-13): idle is best-effort capture, not the
+   foundation. Closing the window mid-turn, killing the process, or running in a
+   client where the hook never fires (VS Code chat today — shelved, §7) can skip
+   checkpoints entirely. The design accepts losing those turns; what it must not
+   lose is *visibility* of what did get staged. That is the pool's job (§8) plus
+   the daily organizer (§7), not the trigger's.
 2. **`session.deleted` + `session.error` — session-closed flag.** Mark the session
    closed, freeze its candidates for review. This fires only on explicit delete or
    error — a minority of endings — so it is a flag, not the trigger.
@@ -128,8 +149,12 @@ simplicity; revisit only if the ladder proves lossy in practice).
 ### Consequence for Q5
 
 Because there is no reliable moment *at* session end to ask the human anything, the
-batch confirmation cannot happen at session end. It moves to **next session start**
-(§7). The ladder's job is to make sure the candidates survive until then.
+batch confirmation cannot happen at session end. It moves to **the next session
+start in any project** (§7) — not the same project, because the user rotates
+across projects and may not reopen the originating one for weeks; a same-project
+wake would let candidates rot unseen until expiry. The ladder's job is to make
+sure the candidates survive until then, and the global pool's job is to make sure
+they are seen from wherever the user sits down next.
 
 ## §4 Q2 — Distillation: rules first
 
@@ -209,66 +234,96 @@ calibrated from the observation phase (§9), not hard-coded from intuition.
 | Work done in this project | Project memory | Default: the session's scope. Project scope if the session worktree is a project scope, else personal |
 | About the user's own workflow / preferences, not the project | Personal memory | Item mentions the user's habits, tools, or preferences with no project anchor |
 | A durable rule, decision, or gotcha | AGENTS.md proposal | Candidate type is decision/gotcha/rule → propose via the existing `distill-agents` path (`--type decision,gotcha`), never write AGENTS.md directly |
-| Class-2 noise, or human declines | Discard | Leaves zero trace in the memory index and D77 counters (staging row retained for the undo window, §8) |
+| Class-2 noise, or human declines | Discard | Leaves zero trace in the memory index and D77 counters (pool row retained for the undo window, §8) |
 
 Guardrails:
 
-- Routing is applied **before staging**, not only in the batch. A candidate whose
-  proposed route is personal is staged in the *personal* scope's `index.db`, never
-  in a project scope's `index.db` — a personal item sitting in a project database
-  file is a privacy failure even before anything is saved. The batch may still
-  re-route per item, but the staging location follows the *proposed* route, and
-  re-routing moves the row.
+- Routing governs where an *accepted* item lands, not where a *pending* item
+  waits. All candidates stage into the one global pool (§8) carrying a scope
+  label and a proposed route; per §2.8 there is no privacy isolation between
+  one user's projects, so no per-scope staging separation is maintained.
 - Routing is a **suggestion in the batch**, not a decision. The human confirms or
-  re-routes per item.
-- Never auto-route personal → project. Project → personal only on explicit human
-  choice. (A personal item leaking into a shared project index is a privacy failure,
-  not a UX nit.)
+  re-routes per item; re-routing changes the label on the pool row, nothing moves
+  between databases.
 - Saved items land in Warm (§2.6). Routing never promotes to Hot.
 
-## §7 Q5 — Human interaction: one batch, at next session start
+## §7 Q5 — Human interaction: global pool, announced at any session start
 
-The §18 brief said "one batch confirmation at session end". Q1's answer moves it:
-**the batch happens at the next session start**, carried by the `wake` ritual
-(D94, documented session-start convention — the other bookend of this feature).
+The §18 brief said "one batch confirmation at session end". Q1's answer moved it
+to next session start; Stone's 2026-12-13 revision moves it once more: **the
+pending pool is global, and every session start in any project announces it.**
+The user runs many projects in parallel and does not know when a given project
+reopens, so pending state tied to one project's wake would sit unseen. Equally,
+a prompt that fires right after a question — or mid-focus — interrupts the
+train of thought. The design therefore separates *announcing* (automatic,
+count-only, non-blocking) from *reviewing* (explicit, batched, whenever the
+user chooses).
 
-- **Next-start batch (default).** When a session starts, the wake note carries only
-  a count and a pointer: "Last session staged N candidates — /memex-capture to
-  review." Full candidate text, evidence pointers (turn #, tool call, diff hunk),
-  and proposed routes live in the review UI (the command, or `open-memex
-  capture-review`), not in the wake note — the note already carries the zones
-  resident layer, and injecting full candidate text would bloat it and risk
-  re-capture loops. One screen in the review UI, accept-all / decline-all / edit
-  per item. Nothing is written before the decision (D78 batch-confirm precedent,
-  D95).
-- **Explicit command (immediate).** `/memex-capture` in-session, or `open-memex
-  capture-review` from the CLI, runs the same batch immediately. For users who
-  want to close the loop before quitting.
+- **Session-start announcement (default).** When a session starts, the `wake`
+  ritual (D94) checks the pool first and the wake note carries one ledger line:
+  "Pending memory candidates: N (project A x, project B y, personal z; oldest
+  d days) — /memex-capture to review." Count and distribution only — full
+  candidate text, evidence pointers, and proposed routes live in the review UI,
+  not the wake note (the note already carries the zones resident layer;
+  injecting candidate text would bloat it and risk re-capture loops). Ignoring
+  the line costs nothing: it repeats as a count at the next start, with no
+  escalation — except when the oldest pending item approaches the retention
+  limit, where the line says so plainly, because unreviewed past the limit
+  means dropped.
+- **Review (explicit, batched).** `/memex-capture` in-session, or `open-memex
+  capture-review` from the CLI, opens the batch grouped by scope: the user can
+  clear one project's items and leave the rest pending. Accept-all /
+  decline-all / edit per item within the group. Nothing is written before the
+  decision (D78 batch-confirm precedent, D95).
+- **Daily organizer (cron).** An OS-scheduled job (Task Scheduler / cron) runs
+  `open-memex capture-digest` once a day: cross-session dedupe of pending
+  candidates, expiry cleanup, and a digest file (pool distribution, class mix,
+  accept/decline rates) at the data root. The cron *organizes*; it does not
+  *notify* — no desktop popup nobody sees, no mail dependency against
+  local-first. Notification stays with the session-start announcement, which
+  reads the pool (and the digest) at the moment the user sits down to work.
+  No resident process: the scheduler starts a one-shot CLI, same pattern as
+  other open-memex maintenance.
 - **Never per-item popups, never per-turn asks.** An idle-time nudge was considered
   and rejected: idle fires after every turn, so asking at idle is per-turn asking
-  with a different name. The batch waits for a start or a command.
+  with a different name. The announcement waits for a start; the review waits
+  for a command.
+- **Client coverage.** Session-start loading is verified working in OpenCode
+  and Copilot CLI (Stone's testing, 2026-12-13); the announcement rides those
+  two paths. VS Code chat has known loading issues and is shelved — the design
+  does not depend on it, and candidates staged from other clients still appear
+  in the pool when a supported client opens.
+- **Wake surfaces stay in sync.** When this ships, the announcement line joins
+  the D94 wake convention, which lives in three places that must keep saying
+  the same thing: README (en + zh), the bundled Agent Skill, and the MCP
+  `SERVER_INSTRUCTIONS`. Updating one without the others is a defect.
 
-If the user never returns (one-off session), staged candidates age out: the
-retention window is **30 days** as a placeholder (calibrated from observation
-data, §9); expired staging rows are dropped by `curate`-style cleanup, never
-auto-saved.
+If the user never reviews, pending candidates age out: the retention window is
+**30 days** as a placeholder (calibrated from observation data, §9); expired
+pool rows are dropped by the daily organizer's cleanup, never auto-saved.
 
-## §8 Data model — the staging table
+## §8 Data model — the global pending pool
 
 Candidates are **not memories** until a human accepts them: never injected, never
 counted in D77 `retrieved_count` (zones §4 counting rule applies — staging is not
 retrieval), never visible to search.
 
-A `staging` table in the **routed** scope's `index.db` (§6: routing is applied
-before staging, so a personal-route candidate is staged in the personal scope's
-`index.db`, never in a project scope's), beside D77's `memory_usage` table
-(same pattern, same file, same durability):
+One `pending_candidates` table in a pool database at the **global data root**
+(beside `working-state/`, outside every scope's `memories/` tree), holding
+candidates from all projects and the personal scope together, each row carrying
+its scope label (§2.8: no privacy isolation between one user's projects). One
+table is the single source of truth for pending state — no per-scope staging
+tables, no registry to keep consistent, no cross-database moves on re-route.
+The pool database follows the D77 pattern: created `IF NOT EXISTS`, never
+dropped by an index rebuild, because pending rows have no Markdown source to
+rebuild from. It is not a memory store: nothing in it is injected, searched,
+or counted until a human accepts it into a scope.
 
 | Column | Meaning |
 |---|---|
-| `id` | Staging row id |
+| `id` | Pool row id |
 | `session_id` | Which session produced it |
-| `scope` | Project or personal scope root |
+| `scope` | Scope key label: which project (or `personal`) the candidate came from and, by default, returns to on accept |
 | `turn_no` | Turn within the session (evidence pointer) |
 | `source` | `user-text` / `tool-call` / `git-diff` / `decision-sentence` |
 | `text` | Candidate text (Layer A output) |
@@ -278,26 +333,30 @@ before staging, so a personal-route candidate is staged in the personal scope's
 | `status` | `pending` / `accepted` / `declined` |
 | `created_at` | Timestamp |
 
-Accept moves the row's text into the scope index as a Warm memory (normal save path,
-normal D77 counters from then on) and marks the row `accepted`. Decline marks the
-row `declined` and writes nothing to the memory index — the row itself stays in
-the staging table for the undo window (§2.7: 'zero trace' means zero trace in the
-memory index and the D77 counters, not that the row disappears). Both are undoable
-through the existing `curate undo` machinery — accept is undone by removing the
-saved memory, decline is undone by flipping the row back to `pending`.
+Accept moves the row's text into the labelled scope's index as a Warm memory
+(normal save path, normal D77 counters from then on) and marks the row
+`accepted`. Decline marks the row `declined` and writes nothing to any memory
+index — the row itself stays in the pool for the undo window (§2.7: 'zero trace'
+means zero trace in the memory index and the D77 counters, not that the row
+disappears). Both are undoable through the existing `curate undo` machinery —
+accept is undone by removing the saved memory, decline is undone by flipping the
+row back to `pending`. The daily organizer (§7) is the only other writer: it
+dedupes pending rows across sessions and drops expired ones; it never accepts,
+declines, or saves anything.
 
 ## §9 Rollout — observation first
 
 Zones §8 precedent, applied here:
 
 - **v1 computes, stages, and reports only.** No auto-save of any class, including
-  class 1. A `sync-status`-style report shows the staging distribution (candidates
-  per session, class mix, accept/decline rates once humans start reviewing).
+  class 1. The daily digest (§7) plus a `sync-status`-style report show the pool
+  distribution (candidates per session and scope, class mix, accept/decline
+  rates once humans start reviewing, oldest pending age).
 - **Flip bar for auto-saving class 1** (a separate decision, not this spec): human
   accept rate on class-1 candidates ≥ 0.9 over a labeled observation window, zero
   per-turn interruptions measured, and retrieval quality on the fixture not
   degraded by accepted items. Until then, every save goes through the batch.
-- Retention window for unreviewed staging rows is 30 days as a placeholder (§7);
+- Retention window for unreviewed pool rows is 30 days as a placeholder (§7);
   the observation data calibrates it.
 
 ## §10 Acceptance criteria
@@ -310,43 +369,57 @@ Zones §8 precedent, applied here:
   exposed `experimental.session.compacting` — do not assume the name from this
   draft) and whether a normal quit waits for pending event handlers before the
   process exits.
-- **A2 — Zero-LLM capture path.** An idle checkpoint writes staging rows with no
+- **A2 — Zero-LLM capture path.** An idle checkpoint writes pool rows with no
   model call and no user-visible latency (one SQLite write per turn).
 - **A3 — Quit-proof for completed turns.** Kill the opencode process mid-session;
-  all staged rows from completed turns survive and appear in the next session's
-  wake batch. The in-flight turn is out of scope (§3 race window).
-- **A4 — Batch review works.** Next-start wake batch lists candidates with evidence
-  + proposed routes; accept-all / decline-all / per-item edit all behave; nothing
-  is written before the decision.
-- **A5 — Nothing saved without a human accept.** With the batch declined, the
-  memory table and the D77 retrieval counters are identical (no new memories, no
-  counter movement). The `index.db` *file* is not byte-identical — staging writes
-  happened — so the invariant is the memory table and the counters, not the file.
+  all pool rows from completed turns survive and are announced at the next
+  session start. The in-flight turn is out of scope (§3 race window).
+- **A4 — Announcement + batch review work.** Session start in *any* project
+  announces the pool ledger line (total, per-scope distribution, oldest age)
+  without blocking or expanding; `/memex-capture` lists candidates grouped by
+  scope with evidence + proposed routes; accept-all / decline-all / per-item
+  edit all behave; nothing is written before the decision.
+- **A5 — Nothing saved without a human accept.** With the batch declined, every
+  scope's memory table and D77 retrieval counters are identical (no new
+  memories, no counter movement). Pool writes happened, so the invariant is the
+  memory tables and the counters, not any file's bytes.
 - **A6 — Undo works.** Accept-then-undo removes the memory; decline-then-undo
   flips the row back to `pending`.
 - **A7 — No per-turn interruption.** A full session with auto-capture on produces
   zero prompts, zero popups, zero extra user turns.
+- **A8 — Cross-project visibility.** Candidates staged in project A are announced
+  at the next session start in project B (and in a personal-scope session), with
+  correct per-scope counts; reviewing from B can clear A's group or leave it
+  pending, and accepted items land in A's scope, not B's.
+- **A9 — Organizer is organize-only.** A `capture-digest` run dedupes pending
+  rows, drops expired ones, and writes the digest; it accepts, declines, and
+  saves nothing, and a second run immediately after is a no-op.
 
 ## §11 Open questions
 
 - **Q6 — Idle debounce.** `session.idle` fires per turn; the checkpoint is one
   SQLite write per turn, which needs no debounce. If a turn produces dozens of
-  candidates, cap the per-turn staging write and note the cap in the report.
+  candidates, cap the per-turn pool write and note the cap in the digest.
   (Calibration from observation, not a constant in this spec.)
 - **Q7 — Compaction-hook capture scope.** **Deferred to v2 with the compaction rung
   (§3).** When it returns: the hook sees the full `messages` being summarized —
   staging from the compaction pass must dedupe against the per-turn checkpoints by
   evidence pointer, so it is a safety net, not a second pipeline.
-- **Q8 — Concurrent sessions, one scope.** **v1 assumes one active session per
-  scope** (the assumption is documented here, not enforced). Rows are keyed by
-  `session_id`, so if two sessions do stage concurrently, the next-start batch shows
-  each session's candidates separately. Cross-session dedupe is observation-phase
-  work, not v1.
-- **Q9 — The `wake` batch and the zones resident layer.** **Resolved: the wake note
-  carries a count + command only (§7).** The wake note already carries the resident
-  layer (zones §6). The candidates batch rides the same note as a count — "N
-  candidates — /memex-capture to review" — with full text in the review UI. Token
-  budget for the combined note is observation-phase work.
+- **Q8 — Concurrent sessions.** The global pool removes the one-session-per-scope
+  assumption: rows are keyed by `session_id` + scope label, concurrent sessions
+  in the same or different projects stage into the same table, and the review UI
+  groups by scope. SQLite locking is the existing single-writer pattern (short
+  synchronous writes); cross-session dedupe belongs to the daily organizer (§7),
+  with its similarity threshold calibrated in the observation phase (Q10).
+- **Q9 — The `wake` announcement and the zones resident layer.** **Resolved: the
+  wake note carries one ledger line only (§7).** The wake note already carries
+  the resident layer (zones §6); the pool announcement rides the same note as a
+  count with per-scope distribution and oldest age, full text in the review UI.
+  Token budget for the combined note is observation-phase work.
+- **Q10 — Organizer dedupe threshold.** How similar two pending candidates (same
+  scope, different sessions) must be for `capture-digest` to merge them into one
+  row, and whether the merged row keeps both evidence pointers. Calibrated from
+  observation data; until then the organizer dedupes exact-text matches only.
 
 ## Sources
 

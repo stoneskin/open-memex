@@ -30,8 +30,11 @@ docs, not here.
   0.13.0-alpha.3): policy, scope-relative staging, counting-rule fix,
   `zones` CLI + sync-status report, staging recall@5 1.000 on the fixture.
 - [ ] Auto-capture — spec drafted 2026-11-26
-  (`docs/design/auto-capture.md`), thinktank-reviewed, still awaiting
-  Stone's review before building.
+  (`docs/design/auto-capture.md`), thinktank-reviewed; direction revised
+  2026-12-13 per Stone (global pending pool, any-project session-start
+  announcement, daily cron organizer; no privacy isolation between one
+  user's projects), still awaiting Stone's review of the revision before
+  building.
 - [ ] Retrieval-eval fixture — project-scope tier.
 - [ ] Cross-agent study.
 - [ ] Injection-cost discipline (on-demand loading).

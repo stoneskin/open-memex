@@ -47,6 +47,13 @@
  * WHAT TO LOOK FOR IN THE LOG:
  *   - "event session.idle" after each completed turn (the workhorse
  *     trigger, §3 rung 1).
+ *   - Round 2 (opencode 2.5.1): round 1's filtered subscription
+ *     delivered only session.created — no idle/message events under
+ *     the assumed names. The v2 adapter now also subscribes
+ *     unfiltered and logs the first sample of every event type, to
+ *     discover the host's actual event names. The maintainer no
+ *     longer has opencode 1; the v1 shape rests on the production
+ *     plugin's proven event handling instead of a probe run.
  *   - "idle-async-completed" vs "process exit": if you quit within
  *     the 3s window and idle-async-completed is missing, a normal
  *     quit does NOT wait for pending async handlers.
@@ -164,50 +171,67 @@ async function setup(ctx: V2ProbeContext): Promise<() => Promise<void>> {
     directory: ctx?.location?.directory ?? ctx?.location?.project?.directory,
   });
 
-  const onEvent = (ev: unknown) => {
-    const e = ev as { type?: string; properties?: unknown } | null;
+  const seenIds = new Set<string>();
+  const typeCounts = new Map<string, number>();
+  const onEvent = (source: string) => (ev: unknown) => {
+    const e = ev as { id?: string; type?: string; properties?: unknown } | null;
     const type = e?.type ?? "(no type)";
-    log("v2", `event ${type}`, e?.properties ?? ev);
+    // The filtered and unfiltered subscriptions may both deliver the
+    // same event; dedupe on the event id when present.
+    if (e?.id) {
+      if (seenIds.has(e.id)) return;
+      seenIds.add(e.id);
+    }
+    const n = (typeCounts.get(type) ?? 0) + 1;
+    typeCounts.set(type, n);
+    // First sample of each type in full (structure discovery);
+    // repeats as count lines so the log stays readable.
+    if (n === 1) log("v2", `event ${type} [${source}] first sample`, e?.properties ?? ev);
+    else log("v2", `event ${type} [${source}] #${n}`);
     if (type === "session.idle") scheduleIdleAsync("v2");
   };
 
-  // The exact subscribe shape is part of what A1 confirms — try the
-  // documented shapes in order and log which one the host accepts.
+  // Round 1 (2026-12-13, opencode 2.5.1): the filtered subscription
+  // below delivered ONLY session.created across two full tool-calling
+  // turns — no session.idle, no message.updated, no session.status.
+  // Either those names do not exist on this host or the filter drops
+  // them. Round 2 therefore ALSO tries an unfiltered subscription to
+  // discover the actual event names, keeping the filtered one as the
+  // known-working baseline.
   const subscribe = ctx?.event?.subscribe;
   if (typeof subscribe !== "function") {
     log("v2", "ctx.event.subscribe MISSING — no bus access on this host");
   } else {
-    const shapes: Array<[string, () => unknown]> = [
-      ["subscribe({types}, handler)", () => subscribe({ types: BUS_EVENT_TYPES }, onEvent)],
-      ["subscribe(handler)", () => subscribe(onEvent)],
-      ["subscribe({types}) -> iterable", () => subscribe({ types: BUS_EVENT_TYPES })],
+    const attempts: Array<[string, () => unknown]> = [
+      ["unfiltered subscribe(handler)", () => subscribe(onEvent("unfiltered"))],
+      ["unfiltered subscribe({})", () => subscribe({})],
+      [
+        "filtered subscribe({types}, handler)",
+        () => subscribe({ types: BUS_EVENT_TYPES }, onEvent("filtered")),
+      ],
     ];
-    let subscribed = false;
-    for (const [name, attempt] of shapes) {
-      if (subscribed) break;
+    for (const [name, attempt] of attempts) {
       try {
         const result = await attempt();
         const iterable = result as AsyncIterable<unknown> | null;
         if (iterable && typeof iterable[Symbol.asyncIterator] === "function") {
-          log("v2", `subscribe shape OK: ${name} (async iterable)`);
-          subscribed = true;
+          log("v2", `subscribe OK: ${name} (async iterable)`);
+          const source = name.startsWith("unfiltered") ? "unfiltered" : "filtered";
           void (async () => {
             try {
-              for await (const ev of iterable) onEvent(ev);
-              log("v2", "event iterable ended");
+              for await (const ev of iterable) onEvent(source)(ev);
+              log("v2", `event iterable ended (${name})`);
             } catch (e) {
-              log("v2", "event iterable error", String(e));
+              log("v2", `event iterable error (${name})`, String(e));
             }
           })();
         } else {
-          log("v2", `subscribe shape OK: ${name}`, typeof result);
-          subscribed = true;
+          log("v2", `subscribe OK: ${name}`, typeof result);
         }
       } catch (e) {
-        log("v2", `subscribe shape FAILED: ${name}`, String(e));
+        log("v2", `subscribe FAILED: ${name}`, String(e));
       }
     }
-    if (!subscribed) log("v2", "ALL subscribe shapes failed");
   }
 
   // Compaction hook name confirmation + the two hooks the real

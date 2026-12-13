@@ -57,6 +57,14 @@ design depends on it — and its answer changes question 5.
    waits. Side benefit: the pool lives at the global data root, so a project
    memory directory that is later shared or committed never contains pending
    personal candidates.
+9. **The pool dedupes against memory, not just against itself** (Stone,
+   2026-12-13, from use). Auto-capture is not the only door: keyword capture
+   (D67), checkpoint proposals, and explicit saves already record content
+   today, and they are all faster than a candidate waiting for batch review.
+   So by review time, similar content has often already been recorded through
+   another door. The pool must detect that and merge the candidate away
+   automatically (§7 organizer, §8) instead of asking the human to review a
+   duplicate of something memory already holds.
 
 ## §3 Q1 — End-session trigger: what opencode actually exposes
 
@@ -276,14 +284,31 @@ user chooses).
   decline-all / edit per item within the group. Nothing is written before the
   decision (D78 batch-confirm precedent, D95).
 - **Daily organizer (cron).** An OS-scheduled job (Task Scheduler / cron) runs
-  `open-memex capture-digest` once a day: cross-session dedupe of pending
-  candidates, expiry cleanup, and a digest file (pool distribution, class mix,
-  accept/decline rates) at the data root. The cron *organizes*; it does not
-  *notify* — no desktop popup nobody sees, no mail dependency against
-  local-first. Notification stays with the session-start announcement, which
-  reads the pool (and the digest) at the moment the user sits down to work.
-  No resident process: the scheduler starts a one-shot CLI, same pattern as
-  other open-memex maintenance.
+  `open-memex capture-digest` once a day: dedupe, expiry cleanup, and a digest
+  file (pool distribution, class mix, accept/decline rates, auto-merged count)
+  at the data root. Dedupe has two targets, because content enters memory
+  through faster doors while a candidate waits (§2.9):
+  - *Pool against saved memories.* A pending candidate that duplicates an
+    existing memory in its labelled scope is merged away automatically: exact
+    content-hash match and semantic similarity at the D78/D95 auto tier
+    (≥ 0.9) mark the row `merged` with the existing memory's id and remove it
+    from pending — no human review of a duplicate. The uncertain band
+    (0.8–0.9, the `findDuplicates` warn tier) is not auto-merged; the review
+    UI shows it as "similar to existing <id>" and the human decides, including
+    superseding the existing memory when the candidate carries newer
+    information.
+  - *Pool against itself.* Candidates staged by different sessions for the
+    same fact collapse into one row keeping every evidence pointer (Q10
+    threshold; exact-text only until calibrated).
+  Auto-merge is undoable like everything else (§2.7): the row stays in the pool
+  marked `merged` with its target, and undo flips it back to `pending`. The
+  cron *organizes*; it does not *notify* — no desktop popup nobody sees, no
+  mail dependency against local-first. Notification stays with the
+  session-start announcement, which reads the pool (and the digest) at the
+  moment the user sits down to work. No resident process: the scheduler starts
+  a one-shot CLI, same pattern as other open-memex maintenance. The review UI
+  also re-checks against memory at open time, so a duplicate recorded after
+  the last organizer run is still caught before the human sees it.
 - **Never per-item popups, never per-turn asks.** An idle-time nudge was considered
   and rejected: idle fires after every turn, so asking at idle is per-turn asking
   with a different name. The announcement waits for a start; the review waits
@@ -334,7 +359,8 @@ or counted until a human accepts it into a scope.
 | `evidence` | JSON, typed schema: `{ kind: 'turn' \| 'tool-call' \| 'diff-hunk', ref: string }` — turn number, tool call id, or diff hunk reference |
 | `proposed_route` | Project / personal / AGENTS.md proposal / discard |
 | `triage_class` | 1 / 2 / 3 (§5) |
-| `status` | `pending` / `accepted` / `declined` |
+| `status` | `pending` / `accepted` / `declined` / `merged` (auto-merged into an existing memory or a sibling candidate, §7) |
+| `merged_into` | For `merged` rows: the existing memory id or surviving pool row id it merged into; null otherwise |
 | `created_at` | Timestamp |
 
 Accept moves the row's text into the labelled scope's index as a Warm memory
@@ -345,8 +371,9 @@ means zero trace in the memory index and the D77 counters, not that the row
 disappears). Both are undoable through the existing `curate undo` machinery —
 accept is undone by removing the saved memory, decline is undone by flipping the
 row back to `pending`. The daily organizer (§7) is the only other writer: it
-dedupes pending rows across sessions and drops expired ones; it never accepts,
-declines, or saves anything.
+dedupes pending rows against saved memories and against each other (marking
+losers `merged` with their target, never deleting the row) and drops expired
+ones; it never accepts, declines, or saves anything.
 
 ## §9 Rollout — observation first
 
@@ -398,6 +425,13 @@ Zones §8 precedent, applied here:
 - **A9 — Organizer is organize-only.** A `capture-digest` run dedupes pending
   rows, drops expired ones, and writes the digest; it accepts, declines, and
   saves nothing, and a second run immediately after is a no-op.
+- **A10 — Already-recorded candidates merge away.** Stage a candidate, then save
+  the same content through another door (explicit save or keyword capture);
+  after the next organizer run — or on opening the review UI — the candidate
+  is no longer pending: its row is `merged` with the saved memory's id, the
+  announcement count drops accordingly, and undo returns it to `pending`. A
+  candidate in the 0.8–0.9 band instead stays pending and is shown as similar
+  to the existing memory for a human decision.
 
 ## §11 Open questions
 
@@ -420,10 +454,12 @@ Zones §8 precedent, applied here:
   the resident layer (zones §6); the pool announcement rides the same note as a
   count with per-scope distribution and oldest age, full text in the review UI.
   Token budget for the combined note is observation-phase work.
-- **Q10 — Organizer dedupe threshold.** How similar two pending candidates (same
-  scope, different sessions) must be for `capture-digest` to merge them into one
-  row, and whether the merged row keeps both evidence pointers. Calibrated from
-  observation data; until then the organizer dedupes exact-text matches only.
+- **Q10 — Organizer dedupe thresholds.** Pool-against-memory reuses the shipped
+  tiers (exact hash and ≥ 0.9 auto-merge, 0.8–0.9 human decides, §7) — no new
+  constant. Pool-against-pool is the open one: how similar two pending
+  candidates (same scope, different sessions) must be to collapse into one row
+  keeping every evidence pointer. Calibrated from observation data; until then
+  exact-text matches only.
 
 ## Sources
 

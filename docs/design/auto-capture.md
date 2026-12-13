@@ -288,11 +288,15 @@ user chooses).
   and rejected: idle fires after every turn, so asking at idle is per-turn asking
   with a different name. The announcement waits for a start; the review waits
   for a command.
-- **Client coverage.** Session-start loading is verified working in OpenCode
-  and Copilot CLI (Stone's testing, 2026-12-13); the announcement rides those
-  two paths. VS Code chat has known loading issues and is shelved — the design
-  does not depend on it, and candidates staged from other clients still appear
-  in the pool when a supported client opens.
+- **Client coverage.** The announcement mechanism is client-agnostic: wherever
+  the wake ritual runs at session start, it checks the pool and carries the
+  ledger line. Session-start loading is verified working in OpenCode and
+  Copilot CLI (Stone's testing, 2026-12-13). VS Code chat does not load
+  reliably today, but that is no reason to build it differently or leave it
+  out (Stone, 2026-12-13): our side does its part the same way for every
+  client, so if the VS Code side starts working, the announcement lights up
+  there with no further change. Candidates staged from any client appear in
+  the pool regardless of which client opens next.
 - **Wake surfaces stay in sync.** When this ships, the announcement line joins
   the D94 wake convention, which lives in three places that must keep saying
   the same thing: README (en + zh), the bundled Agent Skill, and the MCP

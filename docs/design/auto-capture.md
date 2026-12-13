@@ -64,7 +64,9 @@ design depends on it — and its answer changes question 5.
    So by review time, similar content has often already been recorded through
    another door. The pool must detect that and merge the candidate away
    automatically (§7 organizer, §8) instead of asking the human to review a
-   duplicate of something memory already holds.
+   duplicate of something memory already holds. "Already recorded" includes
+   outbox drafts: a candidate duplicating a draft waiting for submit is just
+   as recorded as one duplicating a published memory.
 
 ## §3 Q1 — End-session trigger: what opencode actually exposes
 
@@ -267,17 +269,30 @@ train of thought. The design therefore separates *announcing* (automatic,
 count-only, non-blocking) from *reviewing* (explicit, batched, whenever the
 user chooses).
 
-- **Session-start announcement (default).** When a session starts, the `wake`
-  ritual (D94) checks the pool first and the wake note carries one ledger line:
-  "Pending memory candidates: N (project A x, project B y, personal z; oldest
-  d days) — /memex-capture to review." Count and distribution only — full
-  candidate text, evidence pointers, and proposed routes live in the review UI,
-  not the wake note (the note already carries the zones resident layer;
-  injecting candidate text would bloat it and risk re-capture loops). Ignoring
-  the line costs nothing: it repeats as a count at the next start, with no
-  escalation — except when the oldest pending item approaches the retention
-  limit, where the line says so plainly, because unreviewed past the limit
-  means dropped.
+- **Session-start announcement: one global pending ledger (default).** Capture
+  candidates are not the only pending queue. Outbox drafts — memories already
+  saved locally, waiting for the submit decision — wait in per-scope appdata
+  outboxes, and D53 already reports their count at session start. Two separate
+  announcements would compete; the user has one attention budget, so there is
+  one ledger (Stone, 2026-12-13). When a session starts, the `wake` ritual
+  (D94) checks every pending queue first and the wake note carries one line:
+  "Pending: N capture candidates to review (project A x, personal y; oldest
+  d days) · M outbox drafts to submit (project A p, project B q) —
+  /memex-capture, or say 'sync memory'." Storage does not move: outbox drafts
+  stay Markdown files in their scope outboxes (they are memories awaiting a
+  share decision, a different lifecycle from candidates awaiting a save
+  decision); only the *announcement* unifies, counting across all scopes the
+  way `sync-status` already enumerates them. Count and distribution only —
+  full text lives in the review UI and `sync-status`, not the wake note (the
+  note already carries the zones resident layer; injecting candidate text
+  would bloat it and risk re-capture loops). Ignoring the line costs nothing:
+  it repeats as a count at the next start, with no escalation — except when
+  the oldest capture candidate approaches the retention limit, where the line
+  says so plainly, because unreviewed past the limit means dropped. Outbox
+  drafts do not expire, so they never escalate. Queues that are state rather
+  than decisions (repo review states, uncommitted repo files) stay in
+  `sync-status` and out of the ledger until observation shows they need the
+  user's decision often enough to earn a place in the line.
 - **Review (explicit, batched).** `/memex-capture` in-session, or `open-memex
   capture-review` from the CLI, opens the batch grouped by scope: the user can
   clear one project's items and leave the rest pending. Accept-all /
@@ -288,8 +303,9 @@ user chooses).
   file (pool distribution, class mix, accept/decline rates, auto-merged count)
   at the data root. Dedupe has two targets, because content enters memory
   through faster doors while a candidate waits (§2.9):
-  - *Pool against saved memories.* A pending candidate that duplicates an
-    existing memory in its labelled scope is merged away automatically: exact
+  - *Pool against saved memories, outbox drafts included.* A pending candidate
+    that duplicates an existing memory — or an outbox draft awaiting submit —
+    in its labelled scope is merged away automatically: exact
     content-hash match and semantic similarity at the D78/D95 auto tier
     (≥ 0.9) mark the row `merged` with the existing memory's id and remove it
     from pending — no human review of a duplicate. The uncertain band
@@ -406,10 +422,11 @@ Zones §8 precedent, applied here:
   all pool rows from completed turns survive and are announced at the next
   session start. The in-flight turn is out of scope (§3 race window).
 - **A4 — Announcement + batch review work.** Session start in *any* project
-  announces the pool ledger line (total, per-scope distribution, oldest age)
-  without blocking or expanding; `/memex-capture` lists candidates grouped by
-  scope with evidence + proposed routes; accept-all / decline-all / per-item
-  edit all behave; nothing is written before the decision.
+  announces the global pending ledger (capture candidates with per-scope
+  distribution and oldest age, plus outbox drafts awaiting submit) without
+  blocking or expanding; `/memex-capture` lists candidates grouped by scope
+  with evidence + proposed routes; accept-all / decline-all / per-item edit
+  all behave; nothing is written before the decision.
 - **A5 — Nothing saved without a human accept.** With the batch declined, every
   scope's memory table and D77 retrieval counters are identical (no new
   memories, no counter movement). Pool writes happened, so the invariant is the
@@ -432,6 +449,12 @@ Zones §8 precedent, applied here:
   announcement count drops accordingly, and undo returns it to `pending`. A
   candidate in the 0.8–0.9 band instead stays pending and is shown as similar
   to the existing memory for a human decision.
+- **A11 — One pending ledger.** With capture candidates pending in project A
+  and outbox drafts waiting in project B, a session start in either project
+  announces both queues in the single ledger line with correct counts; the
+  pre-existing D53 outbox count does not appear as a second, competing
+  announcement; submitting B's drafts and reviewing A's candidates each drop
+  their half of the line to zero independently.
 
 ## §11 Open questions
 

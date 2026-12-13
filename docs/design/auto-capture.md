@@ -1,6 +1,10 @@
 # Auto-capture design
 
-Status: **DRAFT for review** — not approved, not built. Revised 2026-11-26 per thinktank review (standard tier, $0.13, verdict REVISE). Revised again 2026-12-13 per Stone's direction: staging moves to a **global pending pool** visible from any project, session-start notification replaces same-project wake, and a daily cron organizes the pool (§2.8, §7, §8). The capture side (rules, triage, exits) is unchanged.
+Status: **Approved 2026-12-13; slice 1 of 4 built** (pool core: §8 store, §4–§6
+rules, staging checkpoint, sync-status distribution, A1 probe script — D105,
+0.15.0-alpha.1). Slices 2–4 pending: idle trigger wiring + session-start
+ledger announcement (gated on the A1 live probe), batch review, daily
+organizer. Revised 2026-11-26 per thinktank review (standard tier, $0.13, verdict REVISE). Revised again 2026-12-13 per Stone's direction: staging moves to a **global pending pool** visible from any project, session-start notification replaces same-project wake, and a daily cron organizes the pool (§2.8, §7, §8). The capture side (rules, triage, exits) is unchanged.
 Date: 2026-11-26. Author: Muse.
 Parent: V2-DESIGN §18 item (7). Companion spec: `docs/design/three-tier-zones.md`
 (PR #85, merged 2026-11-26).

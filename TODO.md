@@ -33,8 +33,11 @@ docs, not here.
   (`docs/design/auto-capture.md`), thinktank-reviewed; direction revised
   2026-12-13 per Stone (global pending pool, any-project session-start
   announcement, daily cron organizer; no privacy isolation between one
-  user's projects), still awaiting Stone's review of the revision before
-  building.
+  user's projects). Build approved 2026-12-13, core-first sequencing:
+  slice 1 (pool core + rules + staging checkpoint + sync-status block +
+  A1 probe script, D105, 0.15.0-alpha.1) built; slices 2–4 remain —
+  idle trigger wiring + ledger announcement (gated on the A1 probe log),
+  batch review, daily organizer.
 - [ ] Retrieval-eval fixture — project-scope tier.
 - [ ] Cross-agent study.
 - [ ] Injection-cost discipline (on-demand loading).

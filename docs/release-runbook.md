@@ -41,6 +41,12 @@ node --experimental-strip-types scripts/test-full.ts
 
 ## 本机前提（Windows）
 
+- npm 账号已开 2FA（2026-12-13 起）：发布一律走 staged publishing——先 `npm stage publish` 把包送进暂存区（这一步不问 2FA，包还不公开），再到 npmjs.com 的 **Staged Packages** 页点 **Approve** 并过 2FA，批准后才真正发布。也可以在命令行批准：`npm stage approve <stage-id>`（同样问 2FA）。Staged publishing 要求 npm CLI ≥ 11.15.0、Node ≥ 22.14.0，先确认 npm 版本够：
+
+```powershell
+npm -v
+```
+
 - Node 必须 ≥ 22.14.0（better-sqlite3 13 的硬要求，低于它老版本会静默崩溃）。nvm-windows 切换：
 
 ```powershell
@@ -67,13 +73,19 @@ npm install -g open-memex
 npm whoami
 ```
 
-输出的是自己的 npm 用户名再发布：
+输出的是自己的 npm 用户名再送进暂存区：
 
 ```powershell
-npm publish --tag alpha
+npm stage publish --tag alpha
 ```
 
-发完把版本号告诉小沐核验即可（例如"0.8.0-alpha.1 published"）。alpha 不打 git tag、不建 GitHub Release。
+然后到 npmjs.com 的 **Staged Packages** 页找到这个版本，点 **Approve** 并过 2FA——批准前包不公开，批准后才算发完。命令行批准也可以（先 `npm stage list open-memex` 拿 stage-id）：
+
+```powershell
+npm stage approve <stage-id>
+```
+
+批准后把版本号告诉小沐核验即可（例如"0.8.0-alpha.1 published"）。alpha 不打 git tag、不建 GitHub Release。
 
 ## 发 stable
 
@@ -84,14 +96,16 @@ npm publish --tag alpha
 npm whoami
 ```
 
-再发布：
+再送进暂存区：
 
 ```powershell
-npm publish
+npm stage publish
 ```
 
-3. 把版本号告诉小沐（例如"0.7.2 published"）：小沐核验 npm latest，然后打 git tag `vX.Y.Z` 并建 GitHub Release。
-4. 同步 MCP Registry。**必须等 npm 新版生效后再跑**：registry 会去 npm 抓新版本的实际包验 `mcpName` 和版本。`npm publish` 成功后先等 1–2 分钟，再执行发布（一条一条来）。如果登录态过期（`publish` 报认证错误），先重跑登录：
+然后到 npmjs.com 的 **Staged Packages** 页点 **Approve** 并过 2FA（或命令行 `npm stage list open-memex` 拿 stage-id 后 `npm stage approve <stage-id>`）。批准前包不公开；批准成功才算发布完成。
+
+3. 批准后把版本号告诉小沐（例如"0.7.2 published"）：小沐核验 npm latest，然后打 git tag `vX.Y.Z` 并建 GitHub Release。
+4. 同步 MCP Registry。**必须等 npm 新版生效后再跑**：registry 会去 npm 抓新版本的实际包验 `mcpName` 和版本。Approve 成功后先等 1–2 分钟，再执行发布（一条一条来）。如果登录态过期（`publish` 报认证错误），先重跑登录：
 
 ```powershell
 & "$env:USERPROFILE\tools\mcp-publisher\mcp-publisher.exe" login github
@@ -107,6 +121,8 @@ npm publish
 
 ## 出问题先看这里
 
-- `npm publish` 失败：先确认 `npm whoami` 的登录态，再看报错第一行。
+- `npm stage publish` 失败：先确认 `npm whoami` 的登录态和 `npm -v` ≥ 11.15.0，再看报错第一行。
+- 暂存区里有什么：`npm stage list open-memex`；看某个暂存包详情：`npm stage view <stage-id>`；送错了想撤回：`npm stage reject <stage-id>`（问 2FA，暂存包被永久移除，版本号不占用，可以改完重送）。
+- Approve 后 npm 上查不到新版：先等 1–2 分钟元数据传播，再让小沐核验；别重复 stage 同一个版本。
 - 本地装好后自检：`open-memex doctor`。
 - 本机 Node 版本低于 22.14 时，所有 Node 入口（CLI、VS Code 的 MCP server）会无提示退出——先升 Node，别查代码。

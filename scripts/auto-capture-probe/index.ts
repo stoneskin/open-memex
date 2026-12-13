@@ -19,10 +19,14 @@
  * the real plugin.
  *
  * HOW TO RUN (maintainer, on a machine with opencode):
- *   1. Point opencode at this file. In ~/.config/opencode/opencode.jsonc
- *      (v1) or the v2 config, add the plugin entry — use YOUR checkout
- *      path, e.g. on Windows:
- *        "plugin": ["file:///C:/github/open-memex/scripts/auto-capture-probe.ts"]
+ *   1. Point opencode at this plugin. The two generations load
+ *      plugins differently (D60) — use YOUR checkout path, e.g. on
+ *      Windows, in ~/.config/opencode/opencode.jsonc:
+ *        opencode 2 (directories in "plugins"; a file entry is
+ *        silently skipped):
+ *          "plugins": ["C:\\github\\open-memex\\scripts\\auto-capture-probe"]
+ *        opencode 1 (file entries in "plugin"):
+ *          "plugin": ["file:///C:/github/open-memex/scripts/auto-capture-probe/index.ts"]
  *      It can coexist with the real open-memex plugin; loading it
  *      alone keeps the log cleanest. Restart opencode after editing
  *      config (plugins are not hot-reloaded).

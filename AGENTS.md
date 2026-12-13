@@ -236,7 +236,7 @@ Candidates are not memories until a human accepts them: never injected, never
 searched, never D77-counted, and no auto-save of any class in v1 (observation
 first, §9 — the class-1 flip needs its own gate). The pool DB is separate from
 `index.db` so a rebuild cannot drop pending rows. Slice 1 is the core only:
-trigger wiring waits on the A1 live probe (`scripts/auto-capture-probe.ts`),
+trigger wiring waits on the A1 live probe (`scripts/auto-capture-probe/`),
 announcement/review/organizer are slices 2–4. Rules are pure and fixture-pinned;
 a pattern that fires wrongly is fixed in the rule, never with a model call.
 

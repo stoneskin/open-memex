@@ -71,6 +71,8 @@ import { findSemanticCandidates, candidatePairKey, CANDIDATE_CAP_DEFAULT } from 
 import type { GraphNode, GraphEdge } from "../src/graph/extract.ts";
 import { extractCandidates, CAPTURE_PARAMS } from "../src/capture/rules.ts";
 import { formatPoolReport, pendingAgeLabel, EMPTY_POOL_DISTRIBUTION } from "../src/capture/pool-report.ts";
+import { CaptureTracker } from "../src/capture/turn-accumulator.ts";
+import { formatPendingLedger, scopeLabel } from "../src/capture/pending-ledger.ts";
 
 console.log("== jsonc parsing + config invariants (P0) ==");
 {
@@ -2478,6 +2480,132 @@ console.log("== D105 auto-capture Layer A rules (slice 1) ==");
     pendingAgeLabel(1000, 2000) === "today" &&
       pendingAgeLabel(0, 2 * 86_400_000) === "2d" &&
       pendingAgeLabel(null, 0) === "none");
+}
+
+console.log("== D106 auto-capture trigger wiring (slice 2) ==");
+{
+  // Synthetic v2 sequence (A1 shapes): user text, tool call joined by
+  // call id across three events, a failed call, assistant text, then
+  // the turn-end signal.
+  const tracker = new CaptureTracker();
+  const feed = (type: string, data: Record<string, unknown>) =>
+    tracker.feedV2Event({ type, data: { sessionID: "ses-1", ...data } });
+  ok("no checkpoint before turn end",
+    feed("session.inbox.enqueued", {
+      item: { type: "user", payload: { text: "We decided to use SQLite for the pool." } },
+    }) === null &&
+    feed("session.tool.input.started", { id: "call-1", name: "bash" }) === null &&
+    feed("session.tool.called", { id: "call-1", input: { command: "git commit -m x" } }) === null &&
+    feed("session.tool.success", { id: "call-1" }) === null &&
+    feed("session.tool.input.started", { id: "call-2", name: "bash" }) === null &&
+    feed("session.tool.called", { id: "call-2", input: { command: "npm test" } }) === null &&
+    feed("session.tool.failed", { id: "call-2", error: { message: "boom" } }) === null &&
+    feed("session.text.ended", { text: "Done. From now on commits go through PRs." }) === null);
+  const done = feed("session.execution.succeeded", {});
+  ok("execution.succeeded completes the turn with joined tool calls",
+    done !== null && done.turnNo === 1 && done.failed === false &&
+      done.turn.userText === "We decided to use SQLite for the pool." &&
+      done.turn.assistantText === "Done. From now on commits go through PRs." &&
+      done.turn.toolCalls?.length === 2 &&
+      done.turn.toolCalls[0].name === "bash" &&
+      (done.turn.toolCalls[0].args as { command: string }).command === "git commit -m x" &&
+      done.turn.toolCalls[0].success === true &&
+      done.turn.toolCalls[1].success === false &&
+      done.turn.toolCalls[1].error === "boom",
+    JSON.stringify(done));
+  // The assembled turn feeds the slice-1 rules unchanged.
+  const staged = extractCandidates(done!.turn, { scope: "project__demo__abc123abc123", turnNo: 1 });
+  ok("accumulated turn stages decision + repo-affecting candidates",
+    staged.candidates.some((c) => c.source === "decision-sentence" && c.triageClass === 1) &&
+      staged.candidates.some((c) => c.source === "tool-call" && c.evidence.ref === "call-1"),
+    JSON.stringify(staged.candidates.map((c) => c.source)));
+
+  // Multi-turn isolation + empty turn + failed turn + deleted session.
+  feed("session.inbox.enqueued", { item: { type: "user", payload: { text: "second turn" } } });
+  const done2 = feed("session.execution.succeeded", {});
+  ok("second turn is isolated and numbered",
+    done2?.turnNo === 2 && done2.turn.userText === "second turn" &&
+      done2.turn.toolCalls === undefined,
+    JSON.stringify(done2));
+  ok("empty turn checkpoints nothing but advances the counter",
+    feed("session.execution.succeeded", {}) === null &&
+      feed("session.inbox.enqueued", { item: { type: "user", payload: { text: "third" } } }) === null &&
+      tracker.feedV2Event({ type: "session.execution.failed", data: { sessionID: "ses-1" } })?.turnNo === 4);
+  const failedTurn = tracker.feedV2Event({
+    type: "session.inbox.enqueued",
+    data: { sessionID: "ses-2", item: { type: "user", payload: { text: "keep me" } } },
+  });
+  ok("failed turn still completes for staging",
+    failedTurn === null &&
+      tracker.feedV2Event({ type: "session.execution.failed", data: { sessionID: "ses-2" } })?.failed === true);
+  tracker.feedV2Event({
+    type: "session.inbox.enqueued",
+    data: { sessionID: "ses-3", item: { type: "user", payload: { text: "erase me" } } },
+  });
+  tracker.feedV2Event({ type: "session.deleted", data: { sessionID: "ses-3" } });
+  ok("deleted session drops its in-flight turn",
+    tracker.feedV2Event({ type: "session.execution.succeeded", data: { sessionID: "ses-3" } }) === null);
+
+  // v1 shapes: chat.message text, tool.execute.after, assistant text
+  // parts resolved by message role, idle ends the turn.
+  const v1 = new CaptureTracker();
+  v1.v1UserText("s1", "定下来：以后都走 PR。");
+  v1.v1MessageRole("s1", "m-user", "user");
+  v1.v1TextPart("s1", "p-user", "m-user", "定下来：以后都走 PR。");
+  v1.v1MessageRole("s1", "m-asst", "assistant");
+  v1.v1TextPart("s1", "p-asst", "m-asst", "Agreed, always via PR.");
+  v1.v1ToolAfter("s1", "c1", "bash", { command: "git push" });
+  v1.v1ToolOutcome("s1", "c2", "bash", "permission denied");
+  const v1Done = v1.v1Idle("s1");
+  ok("v1 idle completes the turn; user parts are not assistant text",
+    v1Done !== null && v1Done.turnNo === 1 &&
+      v1Done.turn.userText === "定下来：以后都走 PR。" &&
+      v1Done.turn.assistantText === "Agreed, always via PR." &&
+      v1Done.turn.toolCalls?.length === 2 &&
+      v1Done.turn.toolCalls[0].success === true &&
+      v1Done.turn.toolCalls[1].success === false &&
+      v1Done.turn.toolCalls[1].error === "permission denied",
+    JSON.stringify(v1Done));
+
+  // Pending ledger rendering (spec §7/A11): one line, both queues,
+  // count-only; silence at zero; expiry escalation near retention.
+  const now = 100 * 86_400_000;
+  const poolDist = {
+    exists: true,
+    pendingTotal: 5,
+    pendingByScope: [
+      { scope: "project__demo__abc123abc123", pending: 3 },
+      { scope: "personal", pending: 2 },
+    ],
+    pendingByClass: { 1: 2, 2: 1, 3: 2 },
+    statusMix: { pending: 5, accepted: 0, declined: 0, merged: 0 },
+    oldestPendingAtMs: now - 3 * 86_400_000,
+  };
+  const line = formatPendingLedger(
+    poolDist,
+    [{ scope: "project__other__def456def456", drafts: 2 }],
+    now,
+  );
+  ok("ledger line unifies candidates + drafts with distribution and age",
+    line === "Pending: 5 capture candidates to review (demo 3, personal 2; oldest 3d) · " +
+      "2 outbox drafts to submit (other 2) — say 'sync memory' or run open-memex sync-status.",
+    line ?? "null");
+  ok("ledger is silent at zero pending",
+    formatPendingLedger({ ...EMPTY_POOL_DISTRIBUTION }, [], now) === null);
+  ok("ledger shows only the non-zero half",
+    formatPendingLedger({ ...EMPTY_POOL_DISTRIBUTION }, [{ scope: "project__demo__abc123abc123", drafts: 1 }], now) ===
+      "Pending: 1 outbox draft to submit (demo 1) — say 'sync memory' or run open-memex sync-status.");
+  const expiring = formatPendingLedger(
+    { ...poolDist, oldestPendingAtMs: now - 27 * 86_400_000 },
+    [],
+    now,
+  );
+  ok("ledger escalates near the retention limit",
+    !!expiring && /oldest 27d; oldest expires soon/.test(expiring), expiring ?? "null");
+  ok("scope labels: personal / project name / raw fallback",
+    scopeLabel("personal") === "personal" &&
+      scopeLabel("project__my-repo__abc123abc123") === "my-repo" &&
+      scopeLabel("weird") === "weird");
 }
 
 console.log(fails === 0 ? "\nALL PASS" : `\n${fails} FAILURES`);

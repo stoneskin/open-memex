@@ -4,11 +4,14 @@ import {
   bootstrapPlugin,
   captureFromText,
   captureHandoff,
+  checkpointCompletedTurn,
   injectOnce,
+  surfacePendingLedgerOnce,
   surfaceWorkingStateOnce,
   type PluginState,
 } from "./plugin-core.ts";
 import { makeTools } from "./tools/memory.ts";
+import { V2_CAPTURE_EVENT_TYPES } from "./capture/turn-accumulator.ts";
 
 /**
  * OpenCode 2 adapter (D60). The v2 host structurally decodes the plugin's
@@ -26,6 +29,10 @@ import { makeTools } from "./tools/memory.ts";
  *   experimental.chat.system.transform → ctx.session.hook("context") — runs
  *                                       before each model request; the
  *                                       system array is mutable
+ *   event hook (bus)                  → ctx.event.subscribe({types}) async
+ *                                       iterable (D106 auto-capture; v2 has
+ *                                       no session.idle — a turn ends with
+ *                                       session.execution.succeeded, A1)
  *
  * Tool registration must opt out of code mode (`options.codemode: false`,
  * verified on 2.0.1): by default the host exposes plugin tools only
@@ -58,6 +65,19 @@ export interface V2PluginContext {
       name: "prompt" | "context",
       cb: (event: never) => void | Promise<void>,
     ) => Promise<V2Registration>;
+  };
+  /**
+   * D106: bus event subscription, A1-probe-measured shape
+   * (2026-12-13, opencode 2.5.1): `subscribe({ types }, handler)`
+   * returns an async iterable of `{ type, data }` events. Optional in
+   * the duck type — an older host without it simply gets no
+   * auto-capture trigger, never a load failure.
+   */
+  event?: {
+    subscribe?: (
+      opts: { types: readonly string[] },
+      handler: (ev: unknown) => void,
+    ) => unknown;
   };
 }
 
@@ -116,13 +136,51 @@ export const v2Plugin = {
         surfaceWorkingStateOnce(sessionID, state, (block) => {
           ev.system.push({ type: "text", text: block });
         });
+        // D106: the pending-ledger line rides it too (spec §7).
+        surfacePendingLedgerOnce(sessionID, state, (block) => {
+          ev.system.push({ type: "text", text: block });
+        });
         // D73: tell the agent what the keyword hook already stored this turn.
         const handoff = captureHandoff(sessionID, state);
         if (handoff) ev.system.push({ type: "text", text: handoff });
       }),
     );
 
+    // D106: auto-capture trigger (spec §3 rung 1, A1-measured shapes).
+    // Subscribe filtered to the capture event names; accumulate per
+    // session; `session.execution.succeeded` (the v2 turn-end signal —
+    // there is no session.idle) checkpoints the turn into the pool.
+    let captureStopped = false;
+    if (state.cfg.autoCapture && typeof ctx.event?.subscribe === "function") {
+      try {
+        const result = ctx.event.subscribe(
+          { types: V2_CAPTURE_EVENT_TYPES },
+          () => {},
+        ) as AsyncIterable<unknown> | null;
+        if (result && typeof result[Symbol.asyncIterator] === "function") {
+          void (async () => {
+            try {
+              for await (const ev of result) {
+                if (captureStopped) break;
+                const e = ev as { type?: string; data?: Record<string, unknown> };
+                checkpointCompletedTurn(state, state.captureTracker.feedV2Event(e));
+              }
+            } catch (err) {
+              if (!captureStopped) {
+                console.error("[open-memex] auto-capture event stream ended:", err);
+              }
+            }
+          })();
+        } else if (state.cfg.logLevel === "debug") {
+          console.log("[open-memex] auto-capture: subscribe returned no iterable; trigger off");
+        }
+      } catch (err) {
+        console.error("[open-memex] auto-capture subscribe failed:", err);
+      }
+    }
+
     return () => {
+      captureStopped = true;
       for (const r of registrations) void r.dispose?.();
     };
   },

@@ -673,7 +673,11 @@ open-memex sessions start from what is already in context, not from questions:
 1. Read the `[OPEN-MEMEX]` block injected at session start (opencode) — or the
    equivalent guidance in the MCP handshake instructions. It carries the top
    project memories, your preferences, the working-state note from a previous
-   session (if any), and the compiled memory map.
+   session (if any), and the compiled memory map. If anything is pending
+   review, a one-line pending ledger rides along (auto-capture candidates
+   staged in the global pool and/or outbox drafts awaiting submit, counts
+   only) — mention it once, briefly, when it fits; never block the task on
+   it, and never treat staged candidates as saved memories.
 2. If the block is empty or doesn't cover the current task, call `memory_search`
    **once** with the task's keywords (try 2–3 phrasings, both scopes) before
    concluding anything is missing. If there is no `[OPEN-MEMEX]` block in your
@@ -866,6 +870,7 @@ Defaults:
   "maxProfileItems": 5,       // top-N personal items injected on first turn
   "injectOnFirstTurn": true,  // [OPEN-MEMEX] system-prompt block
   "keywordCaptureEnabled": true,
+  "autoCapture": true,         // stage per-turn candidates + pending-ledger line (never auto-saves)
   "logLevel": "info",          // info | debug
   "graphOutline": true,        // inject the compiled graph outline at session start
   "graphOutlineLines": 10,     // outline length cap (max 30)
@@ -891,7 +896,7 @@ open-memex config set crossLingualRerank true
 ```
 
 Settable keys: `maxProjectMemories`, `maxProfileItems`, `injectOnFirstTurn`,
-`keywordCaptureEnabled`, `captureAliases`, `logLevel`, `memoryDir`,
+`keywordCaptureEnabled`, `autoCapture`, `captureAliases`, `logLevel`, `memoryDir`,
 `graphOutline`, `graphOutlineLines`, `feedbackWeighting`, `crossLingualRerank`,
 `embeddingModel`, and `sync.autoPull`
 (a dotted key that writes into the nested `sync` object). Full design:
@@ -1082,8 +1087,9 @@ open-memex zones [--query "..."]   # three-tier zones, observation-only (D101): 
 open-memex zones pin <id...>       # pin: Hot resident by human intent, stored in frontmatter (survives rebuilds)
 open-memex zones unpin <id...>     # unpin: back to evidence-earned residence
 open-memex zones confirm <id...>   # confirm short-term → long-term Knowledge (verified bar asserted by a human)
-# auto-capture pool (D105, in development): sync-status shows the staged-candidate
-# distribution — observation-only, nothing auto-saved, not yet wired to session events
+# auto-capture pool (D105/D106, in development): each completed turn stages
+# deterministic candidates into the global pending pool; sync-status shows the
+# distribution — observation-only, nothing auto-saved, human accept required
 open-memex migrate --to-v2 [--dry-run]   # v1 data → v2 (renames user scope to personal)
 ```
 

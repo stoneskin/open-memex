@@ -229,16 +229,21 @@ hook today, so the write path is instruction + tool; the tool description,
 the surfaced block, the MCP handshake, `init` instructions and the skill must
 keep saying the same thing.
 
-**Auto-capture pool (D105, spec `docs/design/auto-capture.md`) — staged, never saved.**
+**Auto-capture pool (D105/D106, spec `docs/design/auto-capture.md`) — staged, never saved.**
 One `pending_candidates` table in `capture-pool.db` at the data root (beside
 `working-state/`, outside every scope tree; `src/capture/{pool,rules,checkpoint}.ts`).
-Candidates are not memories until a human accepts them: never injected, never
-searched, never D77-counted, and no auto-save of any class in v1 (observation
-first, §9 — the class-1 flip needs its own gate). The pool DB is separate from
-`index.db` so a rebuild cannot drop pending rows. Slice 1 is the core only:
-trigger wiring waits on the A1 live probe (`scripts/auto-capture-probe/`),
-announcement/review/organizer are slices 2–4. Rules are pure and fixture-pinned;
-a pattern that fires wrongly is fixed in the rule, never with a model call.
+Candidates are not memories until a human accepts them: never searched, never
+D77-counted, and no auto-save of any class in v1 (observation first, §9 — the
+class-1 flip needs its own gate); the only injection is the count-only
+pending-ledger line at session start (D106 — counts and distribution, never
+candidate text). The pool DB is separate from `index.db` so a rebuild cannot
+drop pending rows. Slice 2 wired the trigger on the A1-measured shapes
+(v2: `session.execution.succeeded` ends a turn — there is no v2
+`session.idle`; v1: `session.idle` + tool hooks) plus the ledger
+announcement; review/organizer are slices 3–4. `cfg.autoCapture` (default
+on) gates subscription, staging, and the ledger line. Rules are pure and
+fixture-pinned; a pattern that fires wrongly is fixed in the rule, never
+with a model call.
 
 **Knowledge graph (D91, §20 deterministic half) — derived, never a source.** `src/store/graph.ts`
 owns `graph_edges`/`graph_meta` (created `IF NOT EXISTS` outside the versioned

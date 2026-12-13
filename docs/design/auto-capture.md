@@ -1,10 +1,10 @@
 # Auto-capture design
 
-Status: **Approved 2026-12-13; slice 1 of 4 built** (pool core: §8 store, §4–§6
-rules, staging checkpoint, sync-status distribution, A1 probe script — D105,
-0.15.0-alpha.1). Slices 2–4 pending: idle trigger wiring + session-start
-ledger announcement (gated on the A1 live probe), batch review, daily
-organizer. Revised 2026-11-26 per thinktank review (standard tier, $0.13, verdict REVISE). Revised again 2026-12-13 per Stone's direction: staging moves to a **global pending pool** visible from any project, session-start notification replaces same-project wake, and a daily cron organizes the pool (§2.8, §7, §8). The capture side (rules, triage, exits) is unchanged.
+Status: **Approved 2026-12-13; slices 1–2 of 4 built** (slice 1 pool core:
+§8 store, §4–§6 rules, staging checkpoint, sync-status distribution, A1 probe
+script — D105, 0.15.0-alpha.1; slice 2 trigger wiring + session-start
+pending-ledger announcement on the A1-measured event shapes — D106,
+0.15.0-alpha.3). Slices 3–4 pending: batch review, daily organizer. Revised 2026-11-26 per thinktank review (standard tier, $0.13, verdict REVISE). Revised again 2026-12-13 per Stone's direction: staging moves to a **global pending pool** visible from any project, session-start notification replaces same-project wake, and a daily cron organizes the pool (§2.8, §7, §8). The capture side (rules, triage, exits) is unchanged.
 Date: 2026-11-26. Author: Muse.
 Parent: V2-DESIGN §18 item (7). Companion spec: `docs/design/three-tier-zones.md`
 (PR #85, merged 2026-11-26).
@@ -93,7 +93,32 @@ the versions this repo builds against).
   on plugin unload, but a killed process gets no cleanup, and unload has no session
   context and no model call — it can only flush what is already staged.
 
-### What DOES exist
+### What DOES exist — corrected by the A1 live probe (2026-12-13, D106)
+
+The table below is the 2026-11-26 SDK-types reading. The A1 probe on
+opencode 2.5.1 (maintainer machine, two rounds) **falsified the v2 half**:
+v2 has no `session.idle` and no `message.updated` — a filtered subscription
+to the assumed names delivered only `session.created` across two full
+tool-calling turns. The unfiltered round-2 subscription measured the real
+v2 taxonomy, and slice 2 is built only on it:
+
+| Signal (v2, measured) | Payload | Semantics |
+|---|---|---|
+| `session.execution.succeeded` | `{ sessionID }` | Turn completed — the v2 idle equivalent, exactly once per turn |
+| `session.inbox.enqueued` | `{ sessionID, item: { type: "user", payload: { text } } }` | User prompt text |
+| `session.text.ended` | `{ sessionID, assistantMessageID, ordinal, text }` | Full assistant text |
+| `session.tool.input.started` | `{ sessionID, id, name }` | Tool call begins (name) |
+| `session.tool.called` | `{ sessionID, id, input }` | Tool call input, joined by call id |
+| `session.tool.success` / `session.tool.failed` | `{ sessionID, id, content }` / `{ sessionID, id, error: { message } }` | Tool outcome |
+| `session.created` | `{ sessionID, projectID, location: { directory } }` | Lifecycle bookkeeping |
+
+Not observed (subscribed defensively, handled if they arrive):
+`session.execution.failed`, `session.deleted`. Normal quit waits for plugin
+cleanup (2 s measured), so the synchronous turn-end checkpoint write is
+safe. The maintainer no longer has opencode 1, so the v1 half rests on the
+production plugin's proven shapes (`Hooks.event` + `session.idle`,
+`tool.execute.after`, `message.part.updated`) instead of a probe run. The
+original SDK-types table follows for the record:
 
 The session lifecycle is observable as **bus events**, reachable two ways:
 
@@ -127,8 +152,10 @@ Notes:
 There is no single session-end moment, so v1 uses a ladder — each rung covers the
 cases the rung above misses:
 
-1. **`session.idle` — per-turn deterministic checkpoint (the workhorse).** On every
-   idle event, append that turn's "what happened" to the global pool (§8). One
+1. **Turn-end checkpoint (the workhorse)** — v1 `session.idle`, v2
+   `session.execution.succeeded` (A1-measured; failed turns checkpoint too,
+   D106). On every turn-end signal, append that turn's "what happened" to
+   the global pool (§8). One
    SQLite write per turn, synchronous and durable; no LLM; no user-visible effect.
    This is what makes the design quit-proof for completed turns: by the time the
    user quits, everything from finished turns is already staged.
@@ -178,11 +205,12 @@ Two layers. Layer A is built; layer B is deliberately not built in the capture p
 
 Inputs, all already observable without new API:
 
-- **User text** — `chat.message` / `prompt` hook. Already D67: keyword capture fires
-  from user message parts. Auto-capture reuses the same text, not a second read.
-- **Tool calls** — v1 `tool.execute.before/after` hooks (installed types, lines
-  235/249). What ran, with what arguments, success or failure. V2: derived from
-  `message.updated` (A1 probe).
+- **User text** — v1 `chat.message` (the same read D67 keyword capture uses);
+  v2 `session.inbox.enqueued` carries the prompt text (A1-measured).
+- **Tool calls** — v1 `tool.execute.after` + `message.part.updated` tool
+  outcomes; v2 `session.tool.input.started` / `called` / `success` /
+  `failed` joined by call id (A1-measured). What ran, with what arguments,
+  success or failure.
 - **Repo state** — the D89 working-state machinery already reads git status, branch,
   stash, and the changed file list. A turn's `git diff --stat` is the same read,
   scoped to the turn.
@@ -412,20 +440,23 @@ Zones §8 precedent, applied here:
 
 ## §10 Acceptance criteria
 
-- **A1 — Live probe.** A probe session on both adapters (v1 plugin, v2 adapter)
-  records which events actually arrive: `session.idle`, `session.deleted`,
-  `session.error`, `tool.execute.before/after` (v1), `message.updated` (v2 tool
-  derivation). The trigger ladder (§3) is built only on signals the probe confirms.
-  The probe log also confirms the `compaction` hook name (older plugin surfaces
-  exposed `experimental.session.compacting` — do not assume the name from this
-  draft) and whether a normal quit waits for pending event handlers before the
-  process exits.
+- **A1 — Live probe. Done 2026-12-13 (D106).** Two probe rounds on opencode
+  2.5.1: round 1 falsified the assumed v2 names (no `session.idle` /
+  `message.updated`); round 2's unfiltered subscription measured the real
+  taxonomy (§3 table). `session.execution.succeeded` ends a turn exactly
+  once; tool calls join by call id across input.started/called/success/
+  failed; user text rides `session.inbox.enqueued`, assistant text
+  `session.text.ended`; normal quit waits for plugin cleanup (2 s). Not
+  observed: `session.execution.failed`, `session.deleted`, compaction
+  firing — subscribed defensively. No v1 machine remains; v1 shapes rest on
+  the production plugin's proven handling.
 - **A2 — Zero-LLM capture path.** An idle checkpoint writes pool rows with no
   model call and no user-visible latency (one SQLite write per turn).
 - **A3 — Quit-proof for completed turns.** Kill the opencode process mid-session;
   all pool rows from completed turns survive and are announced at the next
   session start. The in-flight turn is out of scope (§3 race window).
-- **A4 — Announcement + batch review work.** Session start in *any* project
+- **A4 — Announcement + batch review work.** Announcement built in slice 2
+  (D106); batch review is slice 3. Session start in *any* project
   announces the global pending ledger (capture candidates with per-scope
   distribution and oldest age, plus outbox drafts awaiting submit) without
   blocking or expanding; `/memex-capture` lists candidates grouped by scope
@@ -462,7 +493,7 @@ Zones §8 precedent, applied here:
 
 ## §11 Open questions
 
-- **Q6 — Idle debounce.** `session.idle` fires per turn; the checkpoint is one
+- **Q6 — Turn-end debounce.** The turn-end signal fires per turn; the checkpoint is one
   SQLite write per turn, which needs no debounce. If a turn produces dozens of
   candidates, cap the per-turn pool write and note the cap in the digest.
   (Calibration from observation, not a constant in this spec.)

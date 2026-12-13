@@ -23,7 +23,12 @@ user:
 - Read the `[OPEN-MEMEX]` block injected at session start (opencode plugin) or
   the equivalent guidance in the MCP handshake instructions. It carries the top
   project memories, the user's preferences, the working-state note from a
-  previous session (if any), and the compiled memory map.
+  previous session (if any), and the compiled memory map. If a pending-ledger
+  line rides along (auto-capture candidates staged in the global pool and/or
+  outbox drafts awaiting submit, counts only), mention it once, briefly, when
+  it fits the conversation; do not block the task on it, do not review or
+  submit anything the user did not name, and never treat staged candidates
+  as saved memories.
 - If you see no `[OPEN-MEMEX]` block in your context at all, the injection did
   not run — call `memory_list` with scope `personal` first (preferences live
   there), then `memory_search` for the task, before concluding anything is

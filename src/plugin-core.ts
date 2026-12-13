@@ -26,6 +26,9 @@ import {
 import { findDuplicates } from "./store/lifecycle.ts";
 import { redact } from "./redact.ts";
 import { looksLikeEdgeVerdict } from "./graph/admissibility.ts";
+import { CaptureTracker, type CompletedTurn } from "./capture/turn-accumulator.ts";
+import { stageTurnCheckpoint } from "./capture/checkpoint.ts";
+import { collectPendingLedger } from "./capture/pending-ledger.ts";
 
 /**
  * Host-agnostic plugin core (D60). Both opencode host generations adapt to
@@ -67,6 +70,16 @@ export interface PluginState {
    * note. In memory only, same discipline as `captures`.
    */
   drops: Map<string, CaptureDropRecord[]>;
+  /**
+   * D106: auto-capture turn accumulation, per session. Fed by the
+   * adapters' host events; a completed turn stages into the pending
+   * pool via `checkpointCompletedTurn`. In memory only — a hard kill
+   * loses the in-flight turn, completed turns are already staged
+   * (spec §3 race window).
+   */
+  captureTracker: CaptureTracker;
+  /** Sessions that already received the pending-ledger line (D106). */
+  ledgerSessions: Set<string>;
 }
 
 /**
@@ -99,7 +112,7 @@ export function bootstrapPlugin(root: string): PluginState {
   } catch (err) {
     console.error("[open-memex] init failed:", err);
   }
-  return { cfg, scope, injectedSessions: new Set<string>(), injectionFailures: new Map<string, number>(), workingStateSessions: new Set<string>(), workingStateFailures: new Map<string, number>(), captures: new Map(), drops: new Map() };
+  return { cfg, scope, injectedSessions: new Set<string>(), injectionFailures: new Map<string, number>(), workingStateSessions: new Set<string>(), workingStateFailures: new Map<string, number>(), captures: new Map(), drops: new Map(), captureTracker: new CaptureTracker(), ledgerSessions: new Set<string>() };
 }
 
 /**
@@ -406,4 +419,77 @@ export function surfaceWorkingStateOnce(
   state.workingStateSessions.add(sessionID);
   state.workingStateFailures.delete(sessionID);
   return true;
+}
+
+/**
+ * D106 (spec §7): the pending-ledger line, once per session alongside
+ * the injection/working-state pass — one announcement covering capture
+ * candidates and outbox drafts, count-only, non-blocking. Silence when
+ * nothing is pending; gated by `cfg.autoCapture` only (independent of
+ * `injectOnFirstTurn`: the ledger is pending state, not recall).
+ * Exactly-once uses the same in-memory Set discipline as `injectOnce`;
+ * a build failure marks the session done rather than retrying — the
+ * line repeats next session start anyway, and a broken pool read must
+ * not tax every model call.
+ */
+export function surfacePendingLedgerOnce(
+  sessionID: string,
+  state: PluginState,
+  push: (block: string) => void,
+): boolean {
+  if (!state.cfg.autoCapture) return false;
+  if (state.ledgerSessions.has(sessionID)) return false;
+  state.ledgerSessions.add(sessionID);
+  let line: string | null;
+  try {
+    line = collectPendingLedger();
+  } catch (err) {
+    console.error("[open-memex] pending-ledger announcement failed:", err);
+    return false;
+  }
+  if (!line) return false;
+  try {
+    push(
+      `[OPEN-MEMEX PENDING]\n${line}\n` +
+        "Mention this once, briefly, when it fits the conversation; do not " +
+        "block the task on it, do not review or submit anything the user " +
+        "did not name, and do not repeat it this session.",
+    );
+  } catch (err) {
+    console.error("[open-memex] pending-ledger announcement failed:", err);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * D106 (spec §3 rung 1): stage one completed turn's candidates into
+ * the global pending pool. Synchronous single write, zero LLM, no
+ * user-visible effect (A2/A7). Pool staging is not a memory mutation
+ * — no graph refresh, no D77 counters (slice-1 precedent). Failures
+ * log and drop the turn: capture must never break the host session.
+ */
+export function checkpointCompletedTurn(
+  state: PluginState,
+  completed: CompletedTurn | null,
+): void {
+  if (!completed || !state.cfg.autoCapture) return;
+  try {
+    const r = stageTurnCheckpoint({
+      sessionId: completed.sessionId,
+      scope: state.scope.key,
+      turnNo: completed.turnNo,
+      turn: completed.turn,
+      redactPatterns: state.cfg.redactPatterns,
+    });
+    if (state.cfg.logLevel === "debug" && r.stagedIds.length > 0) {
+      console.log(
+        `[open-memex] auto-capture staged ${r.stagedIds.length} candidate(s) ` +
+          `(class 1: ${r.stagedByClass[1]}, 2: ${r.stagedByClass[2]}, 3: ${r.stagedByClass[3]})` +
+          `${completed.failed ? " from a failed turn" : ""} — pending review, not saved`,
+      );
+    }
+  } catch (err) {
+    console.error("[open-memex] auto-capture checkpoint failed:", err);
+  }
 }

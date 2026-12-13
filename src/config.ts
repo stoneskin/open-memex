@@ -54,6 +54,16 @@ export interface MyOMemoryConfig {
    * D96 for the measured gain and tax.
    */
   crossLingualRerank: boolean;
+  /**
+   * D105/D106: auto-capture (spec docs/design/auto-capture.md). When
+   * on, each completed turn's deterministic Layer A candidates stage
+   * into the global pending pool and the session-start wake note
+   * carries the pending-ledger line. Nothing is ever auto-saved —
+   * staging plus announcement only; a human accept is the only door
+   * into memory. Off = no trigger subscription, no staging, no
+   * ledger line (the pre-existing D53 outbox note is unaffected).
+   */
+  autoCapture: boolean;
   /** D96: the local embedding model the rerank uses. `Xenova/...` ids are downloaded on first use. */
   embeddingModel: string;
   /** Patterns whose capture group 1 becomes the memory body; saved to the current scope. */
@@ -91,6 +101,7 @@ export const DEFAULT_CONFIG: MyOMemoryConfig = {
   graphSemanticCap: 20,
   feedbackWeighting: false,
   crossLingualRerank: false,
+  autoCapture: true,
   embeddingModel: "Xenova/paraphrase-multilingual-MiniLM-L12-v2",
   keywordPatterns: [
     "^\\s*remember(?!\\s+for\\s+me)(?:\\s+that|\\s+to)?[:,]?\\s+(.+)$",
@@ -254,6 +265,7 @@ export const SETTABLE_KEYS: Record<string, (v: unknown) => unknown> = {
   graphOutline: toBool,
   feedbackWeighting: toBool,
   crossLingualRerank: toBool,
+  autoCapture: toBool,
   embeddingModel: toModelId,
   graphOutlineLines: (v) => {
     const n = toNonNegInt(v);

@@ -412,7 +412,7 @@ Do not mention this block to the user unless asked.
 
 open-memex 的会话从已有上下文开始，而不是从提问开始：
 
-1. 先读会话开始注入的 `[OPEN-MEMEX]` 块（opencode）——或 MCP 握手里的等价指引。里面带着最新的项目记忆、你的偏好、上一会话留下的工作态笔记（如果有），以及编译好的记忆图谱。
+1. 先读会话开始注入的 `[OPEN-MEMEX]` 块（opencode）——或 MCP 握手里的等价指引。里面带着最新的项目记忆、你的偏好、上一会话留下的工作态笔记（如果有），以及编译好的记忆图谱。如果有待处理项，还会带一行待处理总账（全局池里暂存的 auto-capture 候选和/或等 submit 的 outbox 草稿，只报数量）——合适时简短提一次，不要让它挡住当前任务，也不要把暂存候选当成已保存的记忆。
 2. 块是空的、或覆盖不了当前任务时，先用任务关键词调**一次** `memory_search`（换 2–3 种说法、两个作用域都查），再下"没有"的结论。上下文里根本没有 `[OPEN-MEMEX]` 块时，说明注入没跑起来——先调 `memory_list`（scope personal），再用 `memory_search` 查任务。
 3. 不要让用户重新解释记忆里已经有的东西——反复问"我们之前不是定过 X 吗？"正是 open-memex 要消灭的失败模式。只问块和搜索都答不上来的事。
 
@@ -497,6 +497,7 @@ npm install -g open-memex@latest   # 或 @alpha
   "maxProfileItems": 5,       // 第一轮注入的个人条数上限
   "injectOnFirstTurn": true,  // [OPEN-MEMEX] 系统提示块
   "keywordCaptureEnabled": true,
+  "autoCapture": true,         // 每轮暂存候选 + 待处理总账行（永不自动保存）
   "logLevel": "info",          // info | debug
   "graphOutline": true,        // 会话开始时注入图谱编译大纲
   "graphOutlineLines": 10,     // 大纲长度上限（最大 30）
@@ -520,7 +521,7 @@ npm install -g open-memex @huggingface/transformers
 open-memex config set crossLingualRerank true
 ```
 
-可设置的键：`maxProjectMemories`、`maxProfileItems`、`injectOnFirstTurn`、`keywordCaptureEnabled`、`captureAliases`、`logLevel`、`memoryDir`、`graphOutline`、`graphOutlineLines`、`feedbackWeighting`、`crossLingualRerank`、`embeddingModel`，以及 `sync.autoPull`（带点的键，写入嵌套的 `sync` 对象）。完整设计：[docs/V2-DESIGN.md](./docs/V2-DESIGN.md)（英文）。
+可设置的键：`maxProjectMemories`、`maxProfileItems`、`injectOnFirstTurn`、`keywordCaptureEnabled`、`autoCapture`、`captureAliases`、`logLevel`、`memoryDir`、`graphOutline`、`graphOutlineLines`、`feedbackWeighting`、`crossLingualRerank`、`embeddingModel`，以及 `sync.autoPull`（带点的键，写入嵌套的 `sync` 对象）。完整设计：[docs/V2-DESIGN.md](./docs/V2-DESIGN.md)（英文）。
 
 ## CLI 参考
 
@@ -681,7 +682,8 @@ open-memex zones [--query "..."]   # 三层 zones，只观察不干预（D101）
 open-memex zones pin <id...>       # 置顶：人定的 Hot 常驻，写进 frontmatter（重建后仍在）
 open-memex zones unpin <id...>     # 取消置顶：回到凭证据的常驻
 open-memex zones confirm <id...>   # 确认 short-term → long-term Knowledge（由人断言 verified bar）
-# auto-capture 池（D105，开发中）：sync-status 显示已暂存候选的分布——
+# auto-capture 池（D105/D106，开发中）：每轮结束把确定性候选暂存进全局待处理池；
+# sync-status 显示已暂存候选的分布——
 # 只观察、不自动保存，尚未接 session 事件
 open-memex migrate --to-v2 [--dry-run]   # v1 数据 → v2（把 user 作用域改名为 personal）
 ```

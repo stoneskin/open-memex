@@ -128,9 +128,13 @@ You have a local memory MCP server (\`open-memex\`). Its tools are
 Project memories you save land in a local outbox first — they are NOT in git
 yet. Syncing them into the repo for review is an explicit, user-approved step:
 
-- When the server reports drafts waiting for review, call \`memory_status\` to
-  see them. Summarize the drafts (one line each) and ask the user which ones
-  to sync. Sync NOTHING the user did not name.
+- When the server reports anything pending review — auto-capture candidates
+  staged in the global pool and/or outbox drafts — as one pending-ledger
+  line, mention it once, briefly, when it fits; do not block the task on
+  it. For outbox drafts, call \`memory_status\` to see them, summarize them
+  (one line each), and ask the user which ones to sync. Sync NOTHING the
+  user did not name. Staged candidates are NOT saved memories; review
+  happens only when the user asks.
 - When the user says "sync memory" (or "同步记忆"), run the sync
   flow above: call \`memory_status\`, summarize the outbox drafts, and ask which
   ones to sync. ALWAYS use the \`memory_status\` tool for this — never browse

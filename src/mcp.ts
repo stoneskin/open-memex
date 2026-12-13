@@ -62,6 +62,7 @@ import {
   type ToolResult,
 } from "./tools/ops.ts";
 import { outboxDraftCount } from "./submit.ts";
+import { collectPendingLedger } from "./capture/pending-ledger.ts";
 
 // Server version tracks package.json — never hardcode it here again.
 // package.json sits two levels above this file in both layouts
@@ -96,12 +97,16 @@ them by these full names.
   the user to re-explain past decisions or preferences memory may already
   hold; search first, and only ask about what search cannot answer.
 
-- The server tells you when project outbox drafts are waiting for review —
-  in tool results, and in these session-start instructions. When it does,
-  summarize them (one line each) and ask the user which ones to sync into the
-  repo; sync NOTHING the user did not name. If you already asked about these
-  drafts this session, don't ask again. When the server reports none waiting,
-  do nothing.
+- The server tells you when anything is pending review — auto-capture
+  candidates staged in the global pool and/or project outbox drafts — in
+  tool results, and in these session-start instructions as ONE pending
+  ledger line. When it does, mention it once, briefly, when it fits the
+  conversation; do not block the task on it. For outbox drafts, summarize
+  them (one line each) and ask the user which ones to sync into the repo;
+  sync NOTHING the user did not name. Capture candidates are staged, NOT
+  saved — never treat them as memories, and review happens only when the
+  user asks. If you already raised the pending line this session, don't
+  raise it again. When the server reports nothing pending, do nothing.
 - When the user says "sync memory" (or "同步记忆"), call memory_status,
   summarize the outbox drafts (one line each), and ask which ones to sync.
   ALWAYS use the memory_status tool for this — never browse the memory data
@@ -219,9 +224,25 @@ export async function runMcpServer() {
     };
   };
 
-  // D53: session-start outbox state, pushed. The stdio server starts fresh per
-  // session, so construction-time state ≈ session-start state.
-  const n = outboxDraftCount(scope.key);
+  // D53/D106: session-start pending state, pushed. The stdio server starts
+  // fresh per session, so construction-time state ≈ session-start state.
+  // With auto-capture on, the ONE pending ledger (capture candidates +
+  // outbox drafts across scopes, spec §7/A11) replaces the D53 outbox-only
+  // line; with it off, the legacy D53 line stands unchanged.
+  let pendingLine: string | null = null;
+  if (cfg.autoCapture) {
+    try {
+      pendingLine = collectPendingLedger();
+    } catch (e) {
+      console.error(`[open-memex] pending-ledger announcement failed: ${(e as Error).message}`);
+    }
+  }
+  if (!pendingLine && !cfg.autoCapture) {
+    const n = outboxDraftCount(scope.key);
+    if (n > 0) {
+      pendingLine = `the project outbox has ${n} draft${n === 1 ? "" : "s"} waiting for review — call memory_status to see them.`;
+    }
+  }
   // D61: the alias guidance rides the handshake only when the install
   // enables capture aliases — otherwise agents would attach aliases the
   // server then drops.
@@ -229,9 +250,8 @@ export async function runMcpServer() {
     ? "\n- When you save a memory, attach 2–4 aliases via memory_add's aliases parameter: alternate phrasings, synonyms, equivalents in the user's other language. They are indexed with the memory so a differently-worded question still finds it."
     : "";
   const instructions =
-    (n > 0
-      ? `${SERVER_INSTRUCTIONS}\n\nSession start: the project outbox has ${n} draft${n === 1 ? "" : "s"} waiting for review — call memory_status to see them.`
-      : SERVER_INSTRUCTIONS) + aliasGuidance;
+    (pendingLine ? `${SERVER_INSTRUCTIONS}\n\nSession start: ${pendingLine}` : SERVER_INSTRUCTIONS) +
+    aliasGuidance;
 
   const server = new McpServer(
     { name: "open-memex", version: SERVER_VERSION },

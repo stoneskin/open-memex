@@ -1802,6 +1802,77 @@ console.log(JSON.stringify(out));
     new RegExp(`${poolScope}: 4`).test(r.out), r.out.slice(-600));
 }
 
+// ---------- 15. D106: auto-capture trigger wiring (slice 2) ----------
+console.log("== D106 auto-capture trigger wiring (slice 2) ==");
+{
+  const wireProj = mkproj("wireproj");
+  // End-to-end through the accumulator + checkpoint path the adapters
+  // call, in a child process importing src/ directly (no live host).
+  const child = path.join(T, "wire-child.mjs");
+  fs.writeFileSync(child, `
+import { CaptureTracker } from ${JSON.stringify(pathToFileURL(path.join(REPO, "src", "capture", "turn-accumulator.ts")).href)};
+import { bootstrapPlugin, checkpointCompletedTurn, surfacePendingLedgerOnce } from ${JSON.stringify(pathToFileURL(path.join(REPO, "src", "plugin-core.ts")).href)};
+import { listPending, poolDistribution, closePoolDb } from ${JSON.stringify(pathToFileURL(path.join(REPO, "src", "capture", "pool.ts")).href)};
+import { collectPendingLedger } from ${JSON.stringify(pathToFileURL(path.join(REPO, "src", "capture", "pending-ledger.ts")).href)};
+const out = {};
+const state = bootstrapPlugin(process.cwd());
+out.scope = state.scope.key;
+out.baseline = poolDistribution().pendingTotal;
+const tracker = new CaptureTracker();
+const feed = (type, data) => tracker.feedV2Event({ type, data: { sessionID: "ses-wire", ...data } });
+feed("session.inbox.enqueued", { item: { type: "user", payload: { text: "We decided the wirezebra rollout ships behind a flag." } } });
+feed("session.tool.input.started", { id: "wc1", name: "bash" });
+feed("session.tool.called", { id: "wc1", input: { command: "git commit -m 'feat: wire'" } });
+feed("session.tool.success", { id: "wc1" });
+feed("session.text.ended", { text: "Committed. From now on flags gate every rollout." });
+checkpointCompletedTurn(state, feed("session.execution.succeeded", {}));
+out.afterOn = poolDistribution().pendingTotal;
+out.pending = listPending({ scope: state.scope.key }).map((c) => ({ source: c.source, text: c.text }));
+out.ledger = collectPendingLedger();
+const pushed = [];
+out.ledgerPushed = surfacePendingLedgerOnce("ses-wire", state, (b) => pushed.push(b));
+out.ledgerBlock = pushed[0] ?? "";
+out.ledgerSecondPush = surfacePendingLedgerOnce("ses-wire", state, (b) => pushed.push(b));
+// Opt-out: same path, autoCapture off — no staging, no ledger line.
+state.cfg.autoCapture = false;
+const tracker2 = new CaptureTracker();
+tracker2.feedV2Event({ type: "session.inbox.enqueued", data: { sessionID: "ses-off", item: { type: "user", payload: { text: "We decided the offzebra rollout is cancelled." } } } });
+checkpointCompletedTurn(state, tracker2.feedV2Event({ type: "session.execution.succeeded", data: { sessionID: "ses-off" } }));
+out.afterOff = poolDistribution().pendingTotal;
+out.ledgerOffPushed = surfacePendingLedgerOnce("ses-off", state, (b) => pushed.push(b));
+closePoolDb();
+console.log(JSON.stringify(out));
+`, "utf8");
+  const childEnv = { ...TESTENV };
+  delete childEnv.OPEN_MEMEX_HOME;
+  const childOut = execFileSync("node", ["--experimental-strip-types", child], {
+    cwd: wireProj, env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+  const W = JSON.parse(childOut.trim().split("\n").pop() as string);
+
+  ok("v2 event sequence stages candidates through accumulator + checkpoint",
+    W.afterOn > W.baseline &&
+      W.pending.some((c: any) => c.source === "decision-sentence" && c.text.includes("wirezebra")) &&
+      W.pending.some((c: any) => c.source === "tool-call"),
+    JSON.stringify(W.pending));
+  ok("pending ledger announces staged candidates, count-only",
+    typeof W.ledger === "string" &&
+      /capture candidates? to review/.test(W.ledger) &&
+      !W.ledger.includes("wirezebra"),
+    W.ledger ?? "null");
+  ok("ledger surfaces once per session in the wake pass",
+    W.ledgerPushed === true && W.ledgerBlock.includes("[OPEN-MEMEX PENDING]") &&
+      W.ledgerSecondPush === false,
+    W.ledgerBlock.slice(0, 200));
+  ok("autoCapture off: no staging, no ledger line",
+    W.afterOff === W.afterOn && W.ledgerOffPushed === false,
+    `${W.baseline} -> ${W.afterOn} -> ${W.afterOff}`);
+  // Staged through the wiring path, still not a memory (A5).
+  r = cli(["search", "wirezebra"], wireProj);
+  ok("wiring-staged candidate is not searchable",
+    !r.out.includes("wirezebra rollout"), r.out.slice(0, 300));
+}
+
 console.log("\n================ SUMMARY ================");
 console.log(`pass: ${pass}, fail: ${fail}`);
 if (failures.length) { console.log("failed tests:"); for (const f of failures) console.log("  - " + f); }

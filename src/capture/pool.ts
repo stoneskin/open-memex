@@ -69,6 +69,8 @@ export interface StageCandidateInput {
 export interface StageResult {
   /** Ids of rows actually inserted, in input order. */
   stagedIds: string[];
+  /** Triage class of each inserted row, parallel to stagedIds. */
+  stagedClasses: TriageClass[];
   /** Inputs skipped as exact duplicates of an already-pending row. */
   skippedDuplicates: number;
 }
@@ -182,9 +184,10 @@ export function stageCandidates(
   inputs: readonly StageCandidateInput[],
   nowMs: number = Date.now(),
 ): StageResult {
-  if (inputs.length === 0) return { stagedIds: [], skippedDuplicates: 0 };
+  if (inputs.length === 0) return { stagedIds: [], stagedClasses: [], skippedDuplicates: 0 };
   const d = poolDb();
   const stagedIds: string[] = [];
+  const stagedClasses: TriageClass[] = [];
   let skippedDuplicates = 0;
   const findDup = d.prepare(
     `SELECT id FROM pending_candidates
@@ -225,6 +228,7 @@ export function stageCandidates(
         nowMs,
       );
       stagedIds.push(id);
+      stagedClasses.push(input.triageClass);
     }
     d.exec("COMMIT");
   } catch (e) {
@@ -235,7 +239,7 @@ export function stageCandidates(
     }
     throw e;
   }
-  return { stagedIds, skippedDuplicates };
+  return { stagedIds, stagedClasses, skippedDuplicates };
 }
 
 /** Pending rows, oldest first, optionally filtered to one scope. */

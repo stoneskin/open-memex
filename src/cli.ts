@@ -17,6 +17,8 @@ import { lastInjectionAttempt, formatInjectionAttempt } from "./store/injection.
 import { formatReuseReport } from "./reuse-report.ts";
 import { loadZoneReportData, pinMemory, unpinMemory, confirmLongTerm } from "./zones/store.ts";
 import { formatZoneReport } from "./zones/report.ts";
+import { poolDistribution } from "./capture/pool.ts";
+import { formatPoolReport } from "./capture/pool-report.ts";
 import { DEFAULT_EXPANSIONS_WEIGHT } from "./retrieve/weights.ts";
 import { formatInventoryLine, truncationNote } from "./retrieve/display.ts";
 import {
@@ -249,7 +251,9 @@ Examples:
 and what triggered it, drafts waiting in the outbox (appdata), memories in the
 repo awaiting review or published, and repo files not yet committed. The
 D77 reuse report follows: per-scope retrieved/useful rates, most-reused
-memories, and "zombies" (retrieved but never confirmed useful).
+memories, and "zombies" (retrieved but never confirmed useful). The zones
+distribution (D101) and the auto-capture pool distribution (D105,
+observation-only — staged candidates, not saved memories) follow.
 
 Usage: open-memex sync-status
 
@@ -2254,6 +2258,14 @@ function positionalArgs(argv: string[], booleans: ReadonlySet<string> = new Set(
         { scopeKey: PERSONAL_SCOPE.key, label: "personal" },
       ]);
       for (const line of formatZoneReport(zoneData, { entryCap: Number.POSITIVE_INFINITY, stagedDetail: false })) {
+        console.log(line);
+      }
+      // D105: auto-capture pool, observation-only — pending
+      // distribution per scope/class, status mix, oldest pending.
+      // Staged candidates are not memories: never injected, searched,
+      // or counted until a human accepts them (slice 3 review).
+      console.log("");
+      for (const line of formatPoolReport(poolDistribution())) {
         console.log(line);
       }
     } catch (e) {

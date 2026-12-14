@@ -664,9 +664,9 @@ _Pruned 2026-10-04 (D75): entries decided in D56/D57/D61/D68 and the shipped lay
   writing model supplies 2–4 at capture time, the offline organizer
   fixes stale ones later); the directory level above (by month or by
   topic, leaves are keyword-named files — a human-flippable tree,
-  isomorphic to the PageIndex summary tree); and keyword language
-  (Chinese reads directly but risks cross-tool encoding issues,
-  English is safer but less scannable — maintainer's call).
+  isomorphic to the PageIndex summary tree). Keyword language
+  decided 2026-12-14: English (cross-tool encoding safety wins over
+  scanability).
   *Status (2026-12-14): 未实现 — recorded in TODO.md Phase 5 candidates;
   design note only, build waits on the maintainer.*
 

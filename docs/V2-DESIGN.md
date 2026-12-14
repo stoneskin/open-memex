@@ -655,20 +655,24 @@ _Pruned 2026-10-04 (D75): entries decided in D56/D57/D61/D68 and the shipped lay
   #96 — vectorless RAG over a summary tree): name files
   `timestamp + content keywords`, so `ls` is browsing and grepping
   filenames is retrieval — the same philosophy at the storage layer,
-  and a good fit while the store is small. Open sub-questions: keep a
-  short id tail for uniqueness and stable references (candidate shape
-  `2026-12-14-pageindex-filename-index-a3f2.md` — timestamp sorts,
-  keywords read, short id disambiguates; pure timestamp+keywords
-  collides, and keywords go stale when a memory is merged/rewritten,
-  so renaming must not break references); who picks the keywords (the
-  writing model supplies 2–4 at capture time, the offline organizer
-  fixes stale ones later); the directory level above (by month or by
-  topic, leaves are keyword-named files — a human-flippable tree,
-  isomorphic to the PageIndex summary tree). Keyword language
-  decided 2026-12-14: English (cross-tool encoding safety wins over
-  scanability).
+  and a good fit while the store is small. Design decisions
+  (2026-12-14, maintainer picked the recommended option on each):
+  (1) keep a short id tail — shape
+  `2026-12-14-pageindex-filename-index-a3f2.md`: timestamp sorts,
+  keywords read, 4-char id tail keeps uniqueness and stable
+  references across renames (pure timestamp+keywords collides, and
+  keywords go stale on merge/rewrite); (2) keywords picked in two
+  layers — the writing model supplies 2–4 at `memory_write` time,
+  pool-accepted candidates get a deterministic provisional name
+  (title-style extraction), and the offline organizer fixes stale
+  keywords later (rename touches only the keyword segment; the
+  capture path stays zero-LLM); (3) directories stay flat with
+  timestamp-prefix sort first, monthly subdirectories only when a
+  scope passes ~1k memories (topic directories via graph topics are
+  a later organizer-era option). Keyword language: English
+  (cross-tool encoding safety over scanability).
   *Status (2026-12-14): 未实现 — recorded in TODO.md Phase 5 candidates;
-  design note only, build waits on the maintainer.*
+  design settled, build timing is the maintainer's call.*
 
 - **The three Copilots: three integration surfaces (open, 2026-10-05):** "Copilot" is three different products with three different extension models, and open-memex's posture differs per surface. (Stone's machines: home has all three; the work machine has no Microsoft Copilot app.)
   - **GitHub Copilot (editor, developer; and Copilot CLI) — decided / shipped:** `open-memex init --client vscode|cursor|copilot|…` writes the MCP server entry; all thirteen tools via MCP; the Agent Skill + instruction files drive proactive capture. Copilot CLI and VS Code's Copilot harness share the user-level `~/.copilot/mcp-config.json` (D103, closes issue #110); the instruction block also tells the agent to fall back to the CLI with `--scope both` when an organization's MCP registry policy blocks the server. The `sessionStart` hook fallback for the blocked case is still open (see the near-term backlog item below). This is the production path today.

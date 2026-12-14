@@ -671,8 +671,26 @@ _Pruned 2026-10-04 (D75): entries decided in D56/D57/D61/D68 and the shipped lay
   scope passes ~1k memories (topic directories via graph topics are
   a later organizer-era option). Keyword language: English
   (cross-tool encoding safety over scanability).
+  Migration (maintainer, 2026-12-14): this needs a dedicated
+  store-migration path, not a silent rename — `filename = <id>.md` is
+  assumed across write paths (`src/store/markdown.ts`,
+  `src/store/lifecycle.ts`, `src/submit.ts`, `src/export.ts`), lookup
+  paths (`src/review.ts` basename-as-id), and unsubmit's git-HEAD
+  check. Shape: new code reads both filename forms first (id from
+  frontmatter, never from the filename); a standalone
+  `open-memex migrate-filenames [--dry-run]` command renames files,
+  updates index `file_path`s, and verifies counts — idempotent and
+  resumable, never folded into `reindex` (a read-only rebuild must
+  not gain write side effects). Keywords for existing memories come
+  from deterministic extraction at migration time, organizer fixes
+  later (the two-layer picking above). Repo-committed memories rename
+  in one dedicated git commit. Downgrade is a one-way door: old
+  versions parse the whole keyword filename as an id and find
+  nothing, so migration runs only on explicit command, after the
+  dry-run listing.
   *Status (2026-12-14): 未实现 — recorded in TODO.md Phase 5 candidates;
-  design settled, build timing is the maintainer's call.*
+  design settled incl. migration shape, build timing is the
+  maintainer's call.*
 
 - **The three Copilots: three integration surfaces (open, 2026-10-05):** "Copilot" is three different products with three different extension models, and open-memex's posture differs per surface. (Stone's machines: home has all three; the work machine has no Microsoft Copilot app.)
   - **GitHub Copilot (editor, developer; and Copilot CLI) — decided / shipped:** `open-memex init --client vscode|cursor|copilot|…` writes the MCP server entry; all thirteen tools via MCP; the Agent Skill + instruction files drive proactive capture. Copilot CLI and VS Code's Copilot harness share the user-level `~/.copilot/mcp-config.json` (D103, closes issue #110); the instruction block also tells the agent to fall back to the CLI with `--scope both` when an organization's MCP registry policy blocks the server. The `sessionStart` hook fallback for the blocked case is still open (see the near-term backlog item below). This is the production path today.

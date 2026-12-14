@@ -649,6 +649,49 @@ _Pruned 2026-10-04 (D75): entries decided in D56/D57/D61/D68 and the shipped lay
 - **Multi-folder memoryDir (open, 2026-12-11):** different projects store exported memories under different folder names (e.g. `.ai/share-memory` vs `.ai/team-notes`), but `memoryDir` is one global value per machine (`~/.config/opencode/open-memex.jsonc`), so open-memex reads only one folder name at a time — and `config set memoryDir` is a machine-wide flip: it renames the folder for every project at once, so every project relying on the old name drifts until reindexed. Candidate: a per-project override (e.g. a repo-level config) or a `memoryDir` list, so reindex/sync-status scan all of them. Open sub-questions: which scope each folder's memories land in; where writes land — reads can scan a list, but `submit` writes to exactly one dir (`repoDir`, `src/submit.ts:413`); duplicate ids across folders — `memories.id` is a PRIMARY KEY (`src/store/db.ts:40`), so one memory copied into two scanned folders collides and the surviving row's `file_path` flips, i.e. the #111 drift symptom, so dedup needs a precedence rule, not just a report; and trust of a repo-level config — it would be the first repo-provided setting, so the entry must state whether the override is repo-supplied or user-local keyed by scope key (`toRelativeDir` keeps it inside the repo, `src/config.ts:220-226`). Workaround today: a per-project `OPEN_MEMEX_CONFIG` env file already gives per-repo config — only safe once the #111 stale-index behavior is fixed, which makes #111 a precondition, not just a related issue.
   *Status (2026-12-11): 未实现 — recorded in TODO.md Phase 5 candidates.*
 
+- **Keyword filenames: the filename as an index layer (open, 2026-12-14):**
+  memory files are named by id today, which is opaque in a directory
+  listing. The maintainer's idea (from reading PageIndex, learning-list
+  #96 — vectorless RAG over a summary tree): name files
+  `timestamp + content keywords`, so `ls` is browsing and grepping
+  filenames is retrieval — the same philosophy at the storage layer,
+  and a good fit while the store is small. Design decisions
+  (2026-12-14, maintainer picked the recommended option on each):
+  (1) keep a short id tail — shape
+  `2026-12-14-pageindex-filename-index-a3f2.md`: timestamp sorts,
+  keywords read, 4-char id tail keeps uniqueness and stable
+  references across renames (pure timestamp+keywords collides, and
+  keywords go stale on merge/rewrite); (2) keywords picked in two
+  layers — the writing model supplies 2–4 at `memory_write` time,
+  pool-accepted candidates get a deterministic provisional name
+  (title-style extraction), and the offline organizer fixes stale
+  keywords later (rename touches only the keyword segment; the
+  capture path stays zero-LLM); (3) directories stay flat with
+  timestamp-prefix sort first, monthly subdirectories only when a
+  scope passes ~1k memories (topic directories via graph topics are
+  a later organizer-era option). Keyword language: English
+  (cross-tool encoding safety over scanability).
+  Migration (maintainer, 2026-12-14): this needs a dedicated
+  store-migration path, not a silent rename — `filename = <id>.md` is
+  assumed across write paths (`src/store/markdown.ts`,
+  `src/store/lifecycle.ts`, `src/submit.ts`, `src/export.ts`), lookup
+  paths (`src/review.ts` basename-as-id), and unsubmit's git-HEAD
+  check. Shape: new code reads both filename forms first (id from
+  frontmatter, never from the filename); a standalone
+  `open-memex migrate-filenames [--dry-run]` command renames files,
+  updates index `file_path`s, and verifies counts — idempotent and
+  resumable, never folded into `reindex` (a read-only rebuild must
+  not gain write side effects). Keywords for existing memories come
+  from deterministic extraction at migration time, organizer fixes
+  later (the two-layer picking above). Repo-committed memories rename
+  in one dedicated git commit. Downgrade is a one-way door: old
+  versions parse the whole keyword filename as an id and find
+  nothing, so migration runs only on explicit command, after the
+  dry-run listing.
+  *Status (2026-12-14): 未实现 — recorded in TODO.md Phase 5 candidates;
+  design settled incl. migration shape, build timing is the
+  maintainer's call.*
+
 - **The three Copilots: three integration surfaces (open, 2026-10-05):** "Copilot" is three different products with three different extension models, and open-memex's posture differs per surface. (Stone's machines: home has all three; the work machine has no Microsoft Copilot app.)
   - **GitHub Copilot (editor, developer; and Copilot CLI) — decided / shipped:** `open-memex init --client vscode|cursor|copilot|…` writes the MCP server entry; all thirteen tools via MCP; the Agent Skill + instruction files drive proactive capture. Copilot CLI and VS Code's Copilot harness share the user-level `~/.copilot/mcp-config.json` (D103, closes issue #110); the instruction block also tells the agent to fall back to the CLI with `--scope both` when an organization's MCP registry policy blocks the server. The `sessionStart` hook fallback for the blocked case is still open (see the near-term backlog item below). This is the production path today.
   - **Microsoft Copilot (Windows consumer app; formerly "Windows Copilot") — open, unverified:** the app itself claims MCP registration via `%LocalAppData%\Microsoft\Copilot\mcp\mcp.json` (a `servers` array with `id` / `type: "stdio"` / `command` / `args` / `cwd`), but no public documentation exists for this path, and it is not the same thing as the OS-level On-Device Agent Registry (ODR, `odr.exe` + MSIX manifest) — the documented mechanism, still in public preview. Two verified technical constraints for any implementation: (1) on Windows the npm global bin is `open-memex.cmd`, which cannot be spawned without a shell — the entry must be `cmd /c open-memex mcp` (or `node` pointed at `dist/mcp.js`); (2) the MCP server resolves project scope from the process cwd, so a global assistant config needs a deliberate "home base" `cwd`, not a source checkout. No Skills/instructions layer loads here (Copilot Studio Skills packages are M365-only), so proactive capture degrades to "save when asked". Deferred until verified on a real machine (write file → restart app → tools appear in the tool list); if verified, implement as a new `init --client windows-copilot` target.

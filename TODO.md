@@ -73,7 +73,7 @@ recorded correctly, no edit needed:
 - [ ] Phase 2C — native plugins are candidates, not committed.
 - [ ] Phase 3 — org layer. Phase 4 — signal-gated, not started.
 - [ ] Phase 5 candidates — sequencing and scope TBD (per-client trust levels,
-  cold-start Markdown import, multi-folder memoryDir,
+  cold-start Markdown import, multi-folder memoryDir, keyword filenames,
   doctor mis-registration check, schema-first query, token-budgeted MCP
   results, hybrid retrieval/RRF, NL-to-query lint, evidence-carrying links,
   cost-accounted evals; RAW-RAG four; Tantivy five; meow nine; SIM five).

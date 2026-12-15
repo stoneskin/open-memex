@@ -464,7 +464,7 @@ open-memex 的会话从已有上下文开始，而不是从提问开始：
 npm install -g open-memex@latest   # 或 @alpha
 ```
 
-编辑器配置指向已安装的 `open-memex` 命令，所以升级不需要重新接线。大版本升级后跑一次 `open-memex init --force`，把已装的 Agent Skill 和指令文件刷新到最新文案。如果你是从源码安装或挪过包的位置，`--force` 也会把 opencode 插件路径重新指好。
+编辑器配置指向已安装的 `open-memex` 命令，所以升级不需要重新接线。一个例外：opencode 2.x 是常驻的 per-user server，插件在 server 启动时加载，关窗口不会重启它——升级后跑一次 `opencode service restart`，否则旧插件代码会继续在内存里跑（症状：`sync-status` 的 Last injection 时间戳停在旧日期、auto-capture 池子一直是空的）。大版本升级后跑一次 `open-memex init --force`，把已装的 Agent Skill 和指令文件刷新到最新文案。如果你是从源码安装或挪过包的位置，`--force` 也会把 opencode 插件路径重新指好。
 
 每个版本具体变了什么：见 [CHANGELOG](CHANGELOG.md)（英文）。
 

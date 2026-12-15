@@ -825,7 +825,11 @@ npm install -g open-memex@latest   # or @alpha
 ```
 
 Your editor configs point at the installed `open-memex` command, so upgrades
-need no re-wiring. After a major upgrade, run `open-memex init --force` once to
+need no re-wiring. One exception: opencode 2.x runs a resident per-user
+server that loads plugins at server start, and closing its windows does not
+restart it — after upgrading, run `opencode service restart` once, or the
+old plugin code keeps running from memory (symptom: `sync-status` shows a
+stale "Last injection" time and an empty auto-capture pool). After a major upgrade, run `open-memex init --force` once to
 refresh the installed Agent Skill and instruction files with the latest wording.
 If you installed from source or moved the package, `--force` also re-points the
 opencode plugin path.

@@ -649,6 +649,27 @@ _Pruned 2026-10-04 (D75): entries decided in D56/D57/D61/D68 and the shipped lay
 - **Multi-folder memoryDir (open, 2026-12-11):** different projects store exported memories under different folder names (e.g. `.ai/share-memory` vs `.ai/team-notes`), but `memoryDir` is one global value per machine (`~/.config/opencode/open-memex.jsonc`), so open-memex reads only one folder name at a time — and `config set memoryDir` is a machine-wide flip: it renames the folder for every project at once, so every project relying on the old name drifts until reindexed. Candidate: a per-project override (e.g. a repo-level config) or a `memoryDir` list, so reindex/sync-status scan all of them. Open sub-questions: which scope each folder's memories land in; where writes land — reads can scan a list, but `submit` writes to exactly one dir (`repoDir`, `src/submit.ts:413`); duplicate ids across folders — `memories.id` is a PRIMARY KEY (`src/store/db.ts:40`), so one memory copied into two scanned folders collides and the surviving row's `file_path` flips, i.e. the #111 drift symptom, so dedup needs a precedence rule, not just a report; and trust of a repo-level config — it would be the first repo-provided setting, so the entry must state whether the override is repo-supplied or user-local keyed by scope key (`toRelativeDir` keeps it inside the repo, `src/config.ts:220-226`). Workaround today: a per-project `OPEN_MEMEX_CONFIG` env file already gives per-repo config — only safe once the #111 stale-index behavior is fixed, which makes #111 a precondition, not just a related issue.
   *Status (2026-12-11): 未实现 — recorded in TODO.md Phase 5 candidates.*
 
+- **Bi-temporal validity + write-side conflict check (open, 2026-12-21):**
+  from 老Z《别把向量库当垃圾桶使》(enterprise memory-layer failure
+  modes: new rules not overriding old, revocation lag, identity
+  flattening). Most of it validates existing design — supersede chains
+  with active-only retrieval are the anti-append-only answer, and
+  local-first sidesteps revocation/multi-tenancy entirely. Two
+  increments worth recording: (1) **bi-temporal validity** — memories
+  carry system time (created/superseded) but no business validity
+  window; "the current rule" and "the rule in force then" are
+  different questions. Shape: optional `valid_from`/`valid_to`
+  frontmatter, retrieval defaults to the current window, explicit
+  historical intent unlocks past records (same family as
+  `canonical_ref`: optional, displayed, never inferred). (2)
+  **write-side conflict check** — today a conflicting fact relies on
+  the model choosing to supersede; the organizer (auto-capture
+  slice 4) should deterministically flag high-similarity-but-mutually-
+  exclusive candidates against stored memories as conflicts for
+  review, never silently coexist as two active rules.
+  *Status (2026-12-21): 未实现 — recorded in TODO.md Phase 5 candidates;
+  build timing is the maintainer's call.*
+
 - **Keyword filenames: the filename as an index layer (open, 2026-12-14):**
   memory files are named by id today, which is opaque in a directory
   listing. The maintainer's idea (from reading PageIndex, learning-list

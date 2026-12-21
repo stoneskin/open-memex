@@ -44,6 +44,16 @@ docs, not here.
 - [ ] Injection-cost discipline (on-demand loading).
 - [ ] Read-less compression.
 - [ ] Knowledge upkeep — staleness signals to review queue, conflict inbox.
+- [ ] Procedural-memory admission tier — workflow/skill memories cost the
+  most when wrong, so they get the strictest write gate and version
+  management, stricter than fact/preference memories. (Noted 2026-12-21
+  from a generic agent-memory framework post; the rest of that post
+  duplicates existing design.)
+- [ ] Compression strong-retain list — when summarizing/compacting,
+  explicitly preserve constraints, IDs/paths/config values, unresolved
+  blockers, and verified conclusions; a fluent summary that drops a
+  negation ("do not use X") is a failure mode. Applies to read-less
+  compression and the auto-capture organizer. (Same source as above.)
 
 ## Decide (needs Stone's call)
 

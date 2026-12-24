@@ -11,8 +11,8 @@
  * Candidates are NOT memories until a human accepts them: never
  * injected, never visible to search, never counted in the D77
  * counters. Nothing in this module writes to a memory index — the
- * accept action that saves a memory is slice 3; this store only
- * stages rows and flips their status.
+ * accept action that saves a memory lives in review.ts (D107);
+ * this store only stages rows and flips their status.
  *
  * Durability follows the D77 pattern: the table is created
  * `IF NOT EXISTS` and the pool database is separate from `index.db`,
@@ -34,6 +34,11 @@ export type CandidateStatus = "pending" | "accepted" | "declined" | "merged";
 export interface CandidateEvidence {
   kind: "turn" | "tool-call" | "diff-hunk";
   ref: string;
+  /**
+   * Evidence refs folded in by organizer-lite exact-text collapse
+   * (D107): the surviving row keeps every folded sibling's pointer.
+   */
+  also?: string[];
 }
 
 /** One staged row, as read back from the pool. */
@@ -51,6 +56,8 @@ export interface PendingCandidate {
   status: CandidateStatus;
   /** For `merged` rows: the memory id or surviving pool row id. */
   mergedInto: string | null;
+  /** For `accepted` rows: the memory the accept saved (undo target). */
+  acceptedMemoryId: string | null;
   createdAtMs: number;
 }
 
@@ -94,7 +101,25 @@ CREATE INDEX IF NOT EXISTS idx_pending_candidates_status_scope
   ON pending_candidates(status, scope, created_at);
 CREATE INDEX IF NOT EXISTS idx_pending_candidates_session
   ON pending_candidates(session_id, turn_no);
+CREATE TABLE IF NOT EXISTS capture_meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 `;
+
+/**
+ * Additive column migration (D107): pools created by slices 1-2 lack
+ * `accepted_memory_id`. Checked once per open; the pool file is the
+ * only state, so the migration must be in-place and idempotent.
+ */
+function ensureAcceptedMemoryColumn(d: AnyDatabase): void {
+  const cols = d.prepare("PRAGMA table_info(pending_candidates)").all() as {
+    name: string;
+  }[];
+  if (!cols.some((c) => c.name === "accepted_memory_id")) {
+    d.exec("ALTER TABLE pending_candidates ADD COLUMN accepted_memory_id TEXT");
+  }
+}
 
 /** Pool database path. Read-only helper — never creates anything. */
 export function capturePoolDbPath(): string {
@@ -117,6 +142,7 @@ function poolDb(): AnyDatabase {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const d = openDatabase(dbPath);
   d.exec(POOL_SCHEMA);
+  ensureAcceptedMemoryColumn(d);
   _poolDb = d;
   return d;
 }
@@ -141,6 +167,7 @@ interface CandidateRow {
   triage_class: number;
   status: string;
   merged_into: string | null;
+  accepted_memory_id: string | null;
   created_at: number;
 }
 
@@ -149,7 +176,13 @@ function rowToCandidate(row: CandidateRow): PendingCandidate {
   try {
     const parsed = JSON.parse(row.evidence) as CandidateEvidence;
     if (parsed && typeof parsed.kind === "string" && typeof parsed.ref === "string") {
-      evidence = parsed;
+      evidence = {
+        kind: parsed.kind,
+        ref: parsed.ref,
+        ...(Array.isArray(parsed.also)
+          ? { also: parsed.also.filter((r) => typeof r === "string") }
+          : {}),
+      };
     }
   } catch {
     /* malformed evidence JSON — fall back to the turn pointer */
@@ -166,6 +199,7 @@ function rowToCandidate(row: CandidateRow): PendingCandidate {
     triageClass: row.triage_class as TriageClass,
     status: row.status as CandidateStatus,
     mergedInto: row.merged_into,
+    acceptedMemoryId: row.accepted_memory_id ?? null,
     createdAtMs: row.created_at,
   };
 }
@@ -288,11 +322,12 @@ function transition(id: string, sql: string, params: unknown[]): boolean {
   return res.changes > 0;
 }
 
-export function markAccepted(id: string): boolean {
+export function markAccepted(id: string, memoryId?: string): boolean {
   return transition(
     id,
-    "UPDATE pending_candidates SET status = 'accepted' WHERE status = 'pending' AND id = ?",
-    [],
+    "UPDATE pending_candidates SET status = 'accepted', accepted_memory_id = ? " +
+      "WHERE status = 'pending' AND id = ?",
+    [memoryId ?? null],
   );
 }
 
@@ -316,9 +351,112 @@ export function markMerged(id: string, mergedInto: string): boolean {
 export function undoToPending(id: string): boolean {
   return transition(
     id,
-    "UPDATE pending_candidates SET status = 'pending', merged_into = NULL WHERE status != 'pending' AND id = ?",
+    "UPDATE pending_candidates SET status = 'pending', merged_into = NULL, accepted_memory_id = NULL WHERE status != 'pending' AND id = ?",
     [],
   );
+}
+
+export interface CandidateFilter {
+  status?: CandidateStatus;
+  scope?: string;
+  triageClass?: TriageClass;
+  source?: CandidateSource;
+  limit?: number;
+}
+
+/** Candidates matching a filter, oldest first (review listing, D107). */
+export function listCandidates(filter: CandidateFilter = {}): PendingCandidate[] {
+  if (!_poolDb && !fs.existsSync(capturePoolDbPath())) return [];
+  const where: string[] = [];
+  const params: unknown[] = [];
+  if (filter.status) {
+    where.push("status = ?");
+    params.push(filter.status);
+  }
+  if (filter.scope) {
+    where.push("scope = ?");
+    params.push(filter.scope);
+  }
+  if (filter.triageClass) {
+    where.push("triage_class = ?");
+    params.push(filter.triageClass);
+  }
+  if (filter.source) {
+    where.push("source = ?");
+    params.push(filter.source);
+  }
+  const sql =
+    "SELECT * FROM pending_candidates" +
+    (where.length > 0 ? ` WHERE ${where.join(" AND ")}` : "") +
+    // rowid tie-break: rows staged in the same millisecond keep
+    // insertion order, so the exact-text survivor is the first
+    // staged, not whichever ULID sorts smaller.
+    " ORDER BY created_at ASC, rowid ASC LIMIT ?";
+  params.push(filter.limit ?? -1);
+  const rows = poolDb().prepare(sql).all(...params) as CandidateRow[];
+  return rows.map(rowToCandidate);
+}
+
+/**
+ * Resolve a full id or a unique id prefix (review CLI ergonomics —
+ * ULIDs are long to type). Returns the candidate, or null when the
+ * prefix matches nothing or more than one row.
+ */
+export function resolveCandidate(idOrPrefix: string): PendingCandidate | null {
+  const exact = getCandidate(idOrPrefix);
+  if (exact) return exact;
+  if (idOrPrefix.length < 6) return null;
+  if (!_poolDb && !fs.existsSync(capturePoolDbPath())) return null;
+  const rows = poolDb()
+    .prepare("SELECT * FROM pending_candidates WHERE id LIKE ? ESCAPE '\\' LIMIT 2")
+    .all(`${idOrPrefix.replace(/[%_\\]/g, "\\$&")}%`) as CandidateRow[];
+  return rows.length === 1 ? rowToCandidate(rows[0]) : null;
+}
+
+/**
+ * Append folded siblings' evidence refs to the surviving row
+ * (organizer-lite exact-text collapse keeps every pointer, §7).
+ */
+export function appendEvidenceRefs(id: string, refs: readonly string[]): boolean {
+  const cand = getCandidate(id);
+  if (!cand || refs.length === 0) return false;
+  const also = [...(cand.evidence.also ?? [])];
+  for (const ref of refs) if (!also.includes(ref)) also.push(ref);
+  const res = poolDb()
+    .prepare("UPDATE pending_candidates SET evidence = ? WHERE id = ?")
+    .run(JSON.stringify({ ...cand.evidence, also }), id) as { changes: number };
+  return res.changes > 0;
+}
+
+const LAST_CHECKPOINT_KEY = "last_checkpoint_at_ms";
+
+/**
+ * Record that a turn-end checkpoint ran (trigger health, D107).
+ * Written even when the turn staged nothing — a stale timestamp is
+ * how a dead trigger (old plugin in a resident server) shows up in
+ * sync-status instead of being guessed at.
+ */
+export function recordCheckpoint(nowMs: number = Date.now()): void {
+  poolDb()
+    .prepare(
+      "INSERT INTO capture_meta (key, value) VALUES (?, ?) " +
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .run(LAST_CHECKPOINT_KEY, String(nowMs));
+}
+
+/** Last checkpoint time, read-only (never creates the pool file). */
+export function lastCheckpointAtMs(): number | null {
+  if (!_poolDb && !fs.existsSync(capturePoolDbPath())) return null;
+  try {
+    const row = poolDb()
+      .prepare("SELECT value FROM capture_meta WHERE key = ?")
+      .get(LAST_CHECKPOINT_KEY) as { value: string } | undefined;
+    const n = row ? Number(row.value) : NaN;
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null; // pool file predates capture_meta and is read-only here
+  }
 }
 
 /**
@@ -359,6 +497,7 @@ export function poolDistribution(): PoolDistribution {
     pendingByClass: { 1: 0, 2: 0, 3: 0 },
     statusMix: { pending: 0, accepted: 0, declined: 0, merged: 0 },
     oldestPendingAtMs: oldest.oldest,
+    lastCheckpointAtMs: lastCheckpointAtMs(),
   };
   for (const row of byClass) {
     if (row.triage_class === 1 || row.triage_class === 2 || row.triage_class === 3) {

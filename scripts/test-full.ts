@@ -1742,7 +1742,7 @@ console.log(JSON.stringify(out));
 
   ok("pool checkpoint stages decision + tool-call + diff candidates",
     P.first.stagedIds.length === 3 &&
-      P.first.stagedByClass[1] === 2 && P.first.stagedByClass[3] === 1,
+      P.first.stagedByClass[1] === 1 && P.first.stagedByClass[3] === 2,
     JSON.stringify(P.first));
   ok("re-staging the same turn is idempotent (exact-duplicate skip)",
     P.second.stagedIds.length === 0 && P.second.skippedDuplicates === 3,
@@ -1785,8 +1785,9 @@ console.log(JSON.stringify(out));
   // sync-status pool block (§9 observation surface).
   r = cli(["sync-status"], poolProj);
   ok("sync-status shows the pool block with scope counts",
-    /Auto-capture pool \(D105, observation-only — staged, NOT saved\)/.test(r.out) &&
+    /Auto-capture pool \(D105\/D107 — staged, NOT saved/.test(r.out) &&
       new RegExp(`${poolScope}: 4`).test(r.out) &&
+      /last checkpoint:/.test(r.out) &&
       /oldest pending:/.test(r.out),
     r.out.slice(-600));
 
@@ -1871,6 +1872,90 @@ console.log(JSON.stringify(out));
   r = cli(["search", "wirezebra"], wireProj);
   ok("wiring-staged candidate is not searchable",
     !r.out.includes("wirezebra rollout"), r.out.slice(0, 300));
+}
+
+
+// ---------- 16. D107: capture review + organizer-lite (slice 3) ----------
+console.log("== D107: capture review + organizer-lite (slice 3) ==");
+{
+  const reviewProj = mkproj("reviewproj");
+  // An already-saved memory the pool must merge into (exact hash),
+  // plus a near-duplicate target for the similar annotation.
+  r = cli(["add", "The reviewzebra deploy window is Thursday only, never Friday."], reviewProj);
+  ok("seed memory saved for exact-hash merge", r.code === 0, (r.err || r.out).slice(0, 200));
+
+  const child = path.join(T, "review-child.mjs");
+  fs.writeFileSync(child, `
+import { bootstrapPlugin } from ${JSON.stringify(pathToFileURL(path.join(REPO, "src", "plugin-core.ts")).href)};
+import { stageCandidates, closePoolDb } from ${JSON.stringify(pathToFileURL(path.join(REPO, "src", "capture", "pool.ts")).href)};
+const state = bootstrapPlugin(process.cwd());
+const scope = state.scope.key;
+const mk = (sessionId, turnNo, source, text, triageClass, proposedRoute) => ({
+  sessionId, scope, turnNo, source, text,
+  evidence: { kind: "turn", ref: String(turnNo) }, proposedRoute, triageClass,
+});
+const staged = stageCandidates([
+  mk("s-rev-1", 1, "decision-sentence", "We decided the reviewzebra rollout goes through batch review.", 1, "agents-md"),
+  mk("s-rev-2", 1, "decision-sentence", "We decided the reviewzebra rollout goes through batch review.", 1, "agents-md"),
+  mk("s-rev-1", 2, "decision-sentence", "The reviewzebra deploy window is Thursday only, never Friday.", 1, "project"),
+  mk("s-rev-1", 3, "decision-sentence", "The reviewzebra deploy window is Thursday only, never on Friday.", 3, "project"),
+  mk("s-rev-1", 4, "tool-call", "Turn with 3 tool call(s), no decision recorded.", 2, "discard"),
+  mk("s-rev-1", 5, "tool-call", "Turn with 5 tool call(s), no decision recorded.", 2, "discard"),
+]);
+console.log(JSON.stringify({ scope, stagedIds: staged.stagedIds }));
+closePoolDb();
+`, "utf8");
+  const childEnv = { ...TESTENV };
+  delete childEnv.OPEN_MEMEX_HOME;
+  const childOut = execFileSync("node", ["--experimental-strip-types", child], {
+    cwd: reviewProj, env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+  const R = JSON.parse(childOut.trim().split("\n").pop() as string);
+  ok("six review candidates staged", R.stagedIds.length === 6, JSON.stringify(R));
+
+  // Listing runs organizer-lite: exact-text fold + exact-hash merge;
+  // the near-duplicate stays pending with a similar annotation.
+  r = cli(["capture-review", "--scope", R.scope], reviewProj);
+  ok("review listing folds exact text and merges exact hash",
+    /organizer-lite: folded 1 exact-text duplicate/.test(r.out) &&
+      /merged 1 into already-saved memories/.test(r.out),
+    r.out.slice(0, 600));
+  ok("near-duplicate shown as similar, not auto-merged",
+    /similar to \S+ \(0\.\d+\)/.test(r.out) && /never on Friday/.test(r.out),
+    r.out.slice(0, 800));
+  r = cli(["capture-review", "organize"], reviewProj);
+  ok("organizer-lite is idempotent",
+    /folded 0 exact-text duplicate/.test(r.out) && /merged 0 into/.test(r.out), r.out);
+
+  // Bulk decline class 2: dry-run first, then real.
+  r = cli(["capture-review", "decline", "--all", "--class", "2", "--scope", R.scope, "--dry-run"], reviewProj);
+  ok("bulk decline dry-run touches nothing",
+    /dry-run: decline would touch 2/.test(r.out), r.out);
+  r = cli(["capture-review", "decline", "--all", "--class", "2", "--scope", R.scope], reviewProj);
+  ok("bulk decline class 2 declines both audit rows",
+    /decline: 2 candidate\(s\) — declined 2/.test(r.out), r.out);
+
+  // Accept the surviving decision candidate by id prefix; it becomes
+  // a searchable memory. Undo removes it and re-pends the candidate.
+  const decisionId = R.stagedIds[0] as string;
+  r = cli(["capture-review", "accept", decisionId.slice(0, 14)], reviewProj);
+  ok("accept by prefix saves a memory",
+    r.out.includes(`accepted ${decisionId} -> memory`), r.out);
+  r = cli(["search", "reviewzebra rollout"], reviewProj);
+  ok("accepted candidate is searchable", /reviewzebra\] \[rollout/.test(r.out), r.out.slice(0, 300));
+  r = cli(["capture-review", "undo", decisionId.slice(0, 14)], reviewProj);
+  ok("undo accept re-pends the candidate", /pending again/.test(r.out), r.out);
+  r = cli(["search", "reviewzebra rollout"], reviewProj);
+  ok("undo accept removes the saved memory",
+    !/reviewzebra\] \[rollout\] goes/.test(r.out), r.out.slice(0, 300));
+
+  // Bulk accept the rest of the scope (decision + near-duplicate).
+  r = cli(["capture-review", "accept", "--all", "--scope", R.scope], reviewProj);
+  ok("bulk accept saves the remaining pending candidates",
+    /accept: 2 candidate\(s\) — saved 2/.test(r.out), r.out);
+  r = cli(["capture-review", "--scope", R.scope], reviewProj);
+  ok("pool drained for the scope after bulk accept",
+    /No pending capture candidates/.test(r.out), r.out);
 }
 
 console.log("\n================ SUMMARY ================");

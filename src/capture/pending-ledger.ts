@@ -78,11 +78,9 @@ export function formatPendingLedger(
       `${draftsTotal} outbox draft${draftsTotal === 1 ? "" : "s"} to submit (${byScope})`,
     );
   }
-  // Review hint: the batch review UI is slice 3; until it lands the
-  // honest pointers are the sync-memory ritual and sync-status
-  // (build decision, D106 — spec §7's /memex-capture hint ships with
-  // the command it names).
-  return `Pending: ${parts.join(" · ")} — say 'sync memory' or run open-memex sync-status.`;
+  // Review hint (D107): capture-review is the batch review command;
+  // 'sync memory' remains the outbox-draft ritual.
+  return `Pending: ${parts.join(" · ")} — run open-memex capture-review to review candidates, or say 'sync memory' for drafts.`;
 }
 
 /**

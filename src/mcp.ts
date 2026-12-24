@@ -104,8 +104,8 @@ them by these full names.
   conversation; do not block the task on it. For outbox drafts, summarize
   them (one line each) and ask the user which ones to sync into the repo;
   sync NOTHING the user did not name. Capture candidates are staged, NOT
-  saved — never treat them as memories, and review happens only when the
-  user asks. If you already raised the pending line this session, don't
+  saved — never treat them as memories; review is the
+  \`open-memex capture-review\` CLI, only when the user asks. If you already raised the pending line this session, don't
   raise it again. When the server reports nothing pending, do nothing.
 - When the user says "sync memory" (or "同步记忆"), call memory_status,
   summarize the outbox drafts (one line each), and ask which ones to sync.

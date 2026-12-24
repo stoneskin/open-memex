@@ -8,12 +8,20 @@
  * staged, never saved; the human's batch decision is the actual
  * triage, the classes only order the batch and set defaults.
  *
- * Restraint rules baked in here:
+ * Restraint rules baked in here (tightened in slice 3, D107, after
+ * the 9-day observation: 1114 pending, class 1 at 51% — the rules
+ * were far too loose and nothing aggregated):
+ * - Class 1 is reserved for the user's own voice (decision /
+ *   correction / preference sentences) plus error+fix pairs.
+ * - Assistant sentences stage as class 3 (ask) under narrower
+ *   patterns — assistant narration ("always", "never", "switch to")
+ *   is not a decision the user made.
+ * - Repo-affecting tool calls aggregate into ONE class-3 candidate
+ *   per turn, never one row per call.
+ * - Class-2 audit rows do not stage by default
+ *   (CAPTURE_PARAMS.stageClass2Audit); the observation they fed is
+ *   done, and they were 258 of the 1114.
  * - Class 3 (ask) is the default bucket — not save, not drop (§5).
- * - Assistant text only stages decision/rule/gotcha sentences, never
- *   a generic summary of itself.
- * - Tool-call chatter stages nothing individually; a turn with no
- *   durable outcome stages at most one class-2 audit row.
  * - A pattern that fires wrongly is a bug in the rule, fixed in the
  *   rule (fixture-pinned in smoke-pure) — never papered over with a
  *   model call.
@@ -67,13 +75,27 @@ export interface CaptureParams {
   minUserTextChars: number;
   /** Per-turn staging cap (§11 Q6); overflow is counted, not staged. */
   maxCandidatesPerTurn: number;
+  /** Assistant sentences staged per turn at most (D107 tightening). */
+  maxAssistantSentencesPerTurn: number;
+  /**
+   * Stage the class-2 audit row for a no-outcome turn. Default off
+   * since D107: the row fed the observation phase; keeping it costs
+   * ~29 rows/day of pure noise in the review queue.
+   */
+  stageClass2Audit: boolean;
 }
 
 export const CAPTURE_PARAMS: CaptureParams = {
   minSentenceChars: 8,
   maxCandidateChars: 500,
-  minUserTextChars: 80,
-  maxCandidatesPerTurn: 20,
+  // 80 -> 160 (D107): at 80, ordinary task-spec prompts staged as
+  // class-3 "substantive statements" (~32/day observed).
+  minUserTextChars: 160,
+  // 20 -> 8 (D107): one turn rarely holds 8 durable facts; the cap
+  // is a flood guard, overflow still counted.
+  maxCandidatesPerTurn: 8,
+  maxAssistantSentencesPerTurn: 3,
+  stageClass2Audit: false,
 };
 
 export interface ExtractResult {
@@ -101,12 +123,24 @@ const CORRECTION_RE =
 const PREFERENCE_RE =
   /\b(i prefer|i like|i hate|my preference|my workflow|i usually)\b|我喜欢|我偏好|我习惯|我讨厌|我的习惯/i;
 
+// Assistant text gets narrower patterns (D107): only explicit
+// decision markers and gotchas. Bare "always/never/no longer/
+// switch to/adopt" in assistant narration fired constantly in the
+// observation window and is not a user decision.
+const ASSISTANT_DECISION_RE =
+  /\b(decided|decision:|from now on|going forward|settled on)\b|决定|定下来|以后都|从今以后|就这么定/i;
+
 function sentenceKind(sentence: string, fromUser: boolean): SentenceKind | null {
-  if (fromUser && CORRECTION_RE.test(sentence)) return "correction";
-  if (DECISION_RE.test(sentence)) return "decision";
+  if (fromUser) {
+    if (CORRECTION_RE.test(sentence)) return "correction";
+    if (DECISION_RE.test(sentence)) return "decision";
+    if (GOTCHA_RE.test(sentence)) return "gotcha";
+    if (RULE_RE.test(sentence)) return "rule";
+    if (PREFERENCE_RE.test(sentence)) return "preference";
+    return null;
+  }
+  if (ASSISTANT_DECISION_RE.test(sentence)) return "decision";
   if (GOTCHA_RE.test(sentence)) return "gotcha";
-  if (RULE_RE.test(sentence)) return "rule";
-  if (fromUser && PREFERENCE_RE.test(sentence)) return "preference";
   return null;
 }
 
@@ -246,18 +280,26 @@ export function extractCandidates(
   // never stage as decisions ("should we switch to X?" decided
   // nothing yet).
   let userSentenceStaged = false;
+  let assistantStaged = 0;
   const scanText = (text: string | undefined, fromUser: boolean) => {
     if (!text) return;
     for (const sentence of splitSentences(text)) {
       if (sentence.length < params.minSentenceChars || isQuestion(sentence)) continue;
       const kind = sentenceKind(sentence, fromUser);
       if (!kind) continue;
-      if (fromUser) userSentenceStaged = true;
+      if (fromUser) {
+        userSentenceStaged = true;
+      } else {
+        if (assistantStaged >= params.maxAssistantSentencesPerTurn) continue;
+        assistantStaged++;
+      }
       push({
         text: capText(sentence, params),
         source: "decision-sentence",
         evidence: { kind: "turn", ref: String(ctx.turnNo) },
-        triageClass: 1,
+        // D107: class 1 is the user's voice only; assistant
+        // sentences are class 3 (ask).
+        triageClass: fromUser ? 1 : 3,
         proposedRoute: routeForKind(kind, defaultRoute),
       });
     }
@@ -283,9 +325,12 @@ export function extractCandidates(
     });
   }
 
-  // Tool calls: repo-affecting changes and error+fix pairs are
-  // class 1 (§5); everything else is chatter and stages nothing.
+  // Tool calls: error+fix pairs are class 1 (§5); repo-affecting
+  // changes aggregate into one class-3 candidate per turn (D107 —
+  // per-call class-1 rows were the flood); everything else is
+  // chatter and stages nothing.
   const calls = turn.toolCalls ?? [];
+  const repoAffecting: TurnToolCall[] = [];
   const fixedFailures = new Set<number>();
   calls.forEach((call, i) => {
     const failed = call.success === false || !!call.error;
@@ -311,24 +356,30 @@ export function extractCandidates(
       }
       return;
     }
-    if (isRepoAffecting(call)) {
-      push({
-        text: capText(describeCall(call), params),
-        source: "tool-call",
-        evidence: { kind: "tool-call", ref: call.id ?? call.name },
-        triageClass: 1,
-        proposedRoute: defaultRoute,
-      });
-    }
+    if (isRepoAffecting(call)) repoAffecting.push(call);
   });
+  if (repoAffecting.length > 0) {
+    const listed = repoAffecting.slice(0, 4).map(describeCall).join("; ");
+    const more =
+      repoAffecting.length > 4 ? `; +${repoAffecting.length - 4} more repo change(s)` : "";
+    push({
+      text: capText(`Repo changes this turn: ${listed}${more}`, params),
+      source: "tool-call",
+      evidence: {
+        kind: "tool-call",
+        ref: repoAffecting[0].id ?? repoAffecting[0].name,
+      },
+      triageClass: 3,
+      proposedRoute: defaultRoute,
+    });
+  }
 
-  // Repo state: the turn's diff stat (§4). Config/dependency files
-  // make it class 1; plain code edits are class 3 (uncommitted work
-  // may still be reverted — ask, don't pre-check).
+  // Repo state: the turn's diff stat (§4), class 3 (D107 — a diff
+  // is uncommitted work that may still be reverted; ask, don't
+  // pre-check, config files included).
   if (turn.gitDiffStat) {
     const diff = parseDiffStat(turn.gitDiffStat);
     if (diff && diff.files.length > 0) {
-      const touchesConfig = diff.files.some((f) => CONFIG_FILE_RE.test(f));
       const listed = diff.files.slice(0, 8).join(", ");
       const more = diff.files.length > 8 ? `, +${diff.files.length - 8} more` : "";
       push({
@@ -339,7 +390,7 @@ export function extractCandidates(
         ),
         source: "git-diff",
         evidence: { kind: "diff-hunk", ref: diff.files[0] },
-        triageClass: touchesConfig ? 1 : 3,
+        triageClass: 3,
         proposedRoute: defaultRoute,
       });
     }
@@ -348,7 +399,11 @@ export function extractCandidates(
   // Class 2 audit row (§5): a turn with no durable outcome stages at
   // most one noise row, pre-checked as discard — distribution data
   // for the observation phase without flooding the pool per tool call.
-  if (drafts.length === 0 && (calls.length > 0 || (userText && isQuestion(userText)))) {
+  if (
+    params.stageClass2Audit &&
+    drafts.length === 0 &&
+    (calls.length > 0 || (userText && isQuestion(userText)))
+  ) {
     push({
       text:
         calls.length > 0

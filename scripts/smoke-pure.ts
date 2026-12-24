@@ -2359,27 +2359,28 @@ console.log("== D105 auto-capture Layer A rules (slice 1) ==");
   ok("assistant correction/preference narration stages nothing",
     r.candidates.length === 0, JSON.stringify(kinds(r)));
 
-  // Gotcha from assistant text → class 1 agents-md.
+  // Gotcha from assistant text → class 3 agents-md (D107: class 1
+  // is the user's voice only).
   r = extractCandidates(
     { assistantText: "Turns out the driver segfaults below Node 22.14 with no diagnostic." },
     ctx,
   );
-  ok("gotcha stages class 1 -> agents-md",
-    kinds(r).includes("decision-sentence/c1/agents-md"), JSON.stringify(kinds(r)));
+  ok("gotcha stages class 3 -> agents-md",
+    kinds(r).includes("decision-sentence/c3/agents-md"), JSON.stringify(kinds(r)));
 
   // Substantive user statement, no decision → class 3 ask (default bucket).
   r = extractCandidates(
-    { userText: "The staging environment mirrors production data every night at 2am and the refresh takes about forty minutes to finish." },
+    { userText: "The staging environment mirrors production data every night at 2am and the refresh takes about forty minutes to finish, so morning test runs against staging should wait until the refresh completes." },
     ctx,
   );
   ok("substantive user statement stages class 3 user-text",
     kinds(r).join() === "user-text/c3/project", JSON.stringify(kinds(r)));
 
-  // Short prompt / pure question → no user-text candidate; question
-  // turn gets the single class-2 audit row.
+  // Short prompt / pure question → nothing stages (D107: class-2
+  // audit rows are off by default).
   r = extractCandidates({ userText: "why is the build slow?" }, ctx);
-  ok("question turn stages one class-2 audit row -> discard",
-    kinds(r).join() === "user-text/c2/discard", JSON.stringify(kinds(r)));
+  ok("question turn stages nothing (class-2 audit off)",
+    r.candidates.length === 0, JSON.stringify(kinds(r)));
 
   // Repo-affecting tool calls → class 1; chatter stages nothing alone.
   r = extractCandidates(
@@ -2392,18 +2393,19 @@ console.log("== D105 auto-capture Layer A rules (slice 1) ==");
     },
     ctx,
   );
-  ok("git commit + npm install stage class 1 tool-call, read chatter does not",
-    r.candidates.length === 2 &&
-      r.candidates.every((c) => c.source === "tool-call" && c.triageClass === 1),
-    JSON.stringify(kinds(r)));
+  ok("git commit + npm install aggregate into one class-3 tool-call (D107)",
+    r.candidates.length === 1 &&
+      r.candidates[0].source === "tool-call" && r.candidates[0].triageClass === 3 &&
+      /git commit/.test(r.candidates[0].text) && /npm install/.test(r.candidates[0].text),
+    JSON.stringify(r.candidates));
 
-  // Config-file write → class 1.
+  // Config-file write → aggregated class 3 (D107).
   r = extractCandidates(
     { toolCalls: [{ name: "edit", args: { filePath: "package.json" }, success: true }] },
     ctx,
   );
-  ok("config write stages class 1",
-    kinds(r).join() === "tool-call/c1/project", JSON.stringify(kinds(r)));
+  ok("config write stages class 3",
+    kinds(r).join() === "tool-call/c3/project", JSON.stringify(kinds(r)));
 
   // Error + fix pair → class 1; error alone → nothing durable.
   r = extractCandidates(
@@ -2423,10 +2425,10 @@ console.log("== D105 auto-capture Layer A rules (slice 1) ==");
     { toolCalls: [{ name: "bash", args: { command: "npm run build" }, success: false, error: "boom" }] },
     ctx,
   );
-  ok("error alone stages only the class-2 audit row",
-    kinds(r).join() === "tool-call/c2/discard", JSON.stringify(kinds(r)));
+  ok("error alone stages nothing",
+    r.candidates.length === 0, JSON.stringify(kinds(r)));
 
-  // Git diff stat: plain edits class 3, config touch class 1.
+  // Git diff stat: class 3, config touch included (D107).
   r = extractCandidates(
     { gitDiffStat: " src/cli.ts | 10 ++++----\n 1 file changed, 6 insertions(+), 4 deletions(-)" },
     ctx,
@@ -2437,8 +2439,8 @@ console.log("== D105 auto-capture Layer A rules (slice 1) ==");
     { gitDiffStat: " package.json | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)" },
     ctx,
   );
-  ok("config diff stages class 1 git-diff",
-    kinds(r).join() === "git-diff/c1/project", JSON.stringify(kinds(r)));
+  ok("config diff stages class 3 git-diff",
+    kinds(r).join() === "git-diff/c3/project", JSON.stringify(kinds(r)));
 
   // Personal scope default route; per-turn cap keeps class 1 first.
   r = extractCandidates(
@@ -2450,7 +2452,7 @@ console.log("== D105 auto-capture Layer A rules (slice 1) ==");
   const many = Array.from({ length: 30 }, (_, i) => `We decided option ${i} is the way forward here.`).join(" ");
   r = extractCandidates({ userText: many }, ctx);
   ok("per-turn cap holds and overflow is counted",
-    r.candidates.length === CAPTURE_PARAMS.maxCandidatesPerTurn && r.droppedByCap === 10,
+    r.candidates.length === CAPTURE_PARAMS.maxCandidatesPerTurn && r.droppedByCap === 30 - CAPTURE_PARAMS.maxCandidatesPerTurn,
     `${r.candidates.length}/${r.droppedByCap}`);
 
   // Pool report formatting (pure).
@@ -2468,13 +2470,14 @@ console.log("== D105 auto-capture Layer A rules (slice 1) ==");
       pendingByClass: { 1: 2, 2: 1, 3: 2 },
       statusMix: { pending: 5, accepted: 1, declined: 1, merged: 0 },
       oldestPendingAtMs: 1_000_000,
+      lastCheckpointAtMs: 1_000_000,
     },
     1_000_000 + 3 * 86_400_000,
   ).join("\n");
   ok("pool report shows per-scope/class counts, status mix, oldest age",
     /pending: 5 \(project__demo__abc123abc123: 3, personal: 2\)/.test(dist) &&
       /class 1: 2, class 2: 1, class 3: 2/.test(dist) &&
-      /oldest pending: 3d/.test(dist),
+      /oldest pending: 3d/.test(dist) && /last checkpoint:/.test(dist),
     dist);
   ok("pending age label: today / Nd / none",
     pendingAgeLabel(1000, 2000) === "today" &&
@@ -2580,6 +2583,7 @@ console.log("== D106 auto-capture trigger wiring (slice 2) ==");
     pendingByClass: { 1: 2, 2: 1, 3: 2 },
     statusMix: { pending: 5, accepted: 0, declined: 0, merged: 0 },
     oldestPendingAtMs: now - 3 * 86_400_000,
+    lastCheckpointAtMs: now,
   };
   const line = formatPendingLedger(
     poolDist,
@@ -2588,13 +2592,13 @@ console.log("== D106 auto-capture trigger wiring (slice 2) ==");
   );
   ok("ledger line unifies candidates + drafts with distribution and age",
     line === "Pending: 5 capture candidates to review (demo 3, personal 2; oldest 3d) · " +
-      "2 outbox drafts to submit (other 2) — say 'sync memory' or run open-memex sync-status.",
+      "2 outbox drafts to submit (other 2) — run open-memex capture-review to review candidates, or say 'sync memory' for drafts.",
     line ?? "null");
   ok("ledger is silent at zero pending",
     formatPendingLedger({ ...EMPTY_POOL_DISTRIBUTION }, [], now) === null);
   ok("ledger shows only the non-zero half",
     formatPendingLedger({ ...EMPTY_POOL_DISTRIBUTION }, [{ scope: "project__demo__abc123abc123", drafts: 1 }], now) ===
-      "Pending: 1 outbox draft to submit (demo 1) — say 'sync memory' or run open-memex sync-status.");
+      "Pending: 1 outbox draft to submit (demo 1) — run open-memex capture-review to review candidates, or say 'sync memory' for drafts.");
   const expiring = formatPendingLedger(
     { ...poolDist, oldestPendingAtMs: now - 27 * 86_400_000 },
     [],
@@ -2606,6 +2610,67 @@ console.log("== D106 auto-capture trigger wiring (slice 2) ==");
     scopeLabel("personal") === "personal" &&
       scopeLabel("project__my-repo__abc123abc123") === "my-repo" &&
       scopeLabel("weird") === "weird");
+}
+
+console.log("== D107 auto-capture rule tightening (slice 3) ==");
+{
+  const ctx = { scope: "project__demo__abc123abc123", turnNo: 1 };
+  const byClass = (r: ReturnType<typeof extractCandidates>) => {
+    const counts = { 1: 0, 2: 0, 3: 0 };
+    for (const c of r.candidates) counts[c.triageClass]++;
+    return counts;
+  };
+
+  // Assistant narration with bare always/never/switch-to stages
+  // nothing now (the observation flood source).
+  let r = extractCandidates(
+    { assistantText: "Always run the tests first. Never push directly. We should switch to the new API and adopt it everywhere. This must not be skipped." },
+    ctx,
+  );
+  ok("assistant always/never/switch narration stages nothing",
+    r.candidates.length === 0, JSON.stringify(r.candidates));
+
+  // Assistant explicit decision marker stages class 3, capped per turn.
+  r = extractCandidates(
+    { assistantText: "From now on deploys go through the pipeline. Decided: the pool is global. Going forward reviews are batched. Settled on SQLite for storage." },
+    ctx,
+  );
+  ok("assistant decision markers stage class 3, capped at 3",
+    r.candidates.length === CAPTURE_PARAMS.maxAssistantSentencesPerTurn &&
+      r.candidates.every((c) => c.triageClass === 3),
+    JSON.stringify(r.candidates.map((c) => c.text)));
+
+  // A busy mixed turn: user decision (c1) + error-fix (c1) +
+  // aggregated repo changes (c3) + assistant gotcha (c3). No class 2.
+  r = extractCandidates(
+    {
+      userText: "定下来：以后都走 PR。",
+      assistantText: "Turns out the resident server held the old plugin.",
+      toolCalls: [
+        { id: "a", name: "bash", args: { command: "npm run build" }, success: false, error: "tsc error" },
+        { id: "b", name: "bash", args: { command: "npm run build" }, success: true },
+        { id: "c", name: "bash", args: { command: "git commit -m x" }, success: true },
+        { id: "d", name: "bash", args: { command: "git push" }, success: true },
+        { id: "e", name: "edit", args: { filePath: "package.json" }, success: true },
+        { id: "f", name: "read", args: { filePath: "src/cli.ts" }, success: true },
+      ],
+    },
+    ctx,
+  );
+  const counts = byClass(r);
+  ok("mixed turn class distribution: c1=2 (user+error-fix), c2=0, c3=2",
+    counts[1] === 2 && counts[2] === 0 && counts[3] === 2,
+    JSON.stringify(r.candidates.map((c) => `${c.source}/c${c.triageClass}`)));
+
+  // Class-2 audit row returns only when the param is on.
+  r = extractCandidates(
+    { userText: "why is the build slow?" },
+    ctx,
+    { ...CAPTURE_PARAMS, stageClass2Audit: true },
+  );
+  ok("class-2 audit row stages when stageClass2Audit is on",
+    r.candidates.length === 1 && r.candidates[0].triageClass === 2,
+    JSON.stringify(r.candidates));
 }
 
 console.log(fails === 0 ? "\nALL PASS" : `\n${fails} FAILURES`);

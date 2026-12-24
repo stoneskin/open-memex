@@ -15,7 +15,12 @@
  */
 import { loadConfig } from "../config.ts";
 import { redact } from "../redact.ts";
-import { stageCandidates, type StageCandidateInput, type TriageClass } from "./pool.ts";
+import {
+  recordCheckpoint,
+  stageCandidates,
+  type StageCandidateInput,
+  type TriageClass,
+} from "./pool.ts";
 import {
   extractCandidates,
   CAPTURE_PARAMS,
@@ -73,6 +78,9 @@ export function stageTurnCheckpoint(input: TurnCheckpointInput): TurnCheckpointR
     });
   }
 
+  // Trigger health (D107): every checkpoint records itself, even
+  // one that staged nothing — sync-status reads the timestamp.
+  recordCheckpoint(input.nowMs ?? Date.now());
   const { stagedIds, stagedClasses, skippedDuplicates } = stageCandidates(rows, input.nowMs);
   const stagedByClass: Record<TriageClass, number> = { 1: 0, 2: 0, 3: 0 };
   for (const cls of stagedClasses) stagedByClass[cls]++;

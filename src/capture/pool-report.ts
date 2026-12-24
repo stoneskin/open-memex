@@ -27,6 +27,8 @@ export interface PoolDistribution {
   statusMix: { pending: number; accepted: number; declined: number; merged: number };
   /** Epoch ms of the oldest pending row, null when none pending. */
   oldestPendingAtMs: number | null;
+  /** Epoch ms of the last turn-end checkpoint (trigger health, D107). */
+  lastCheckpointAtMs: number | null;
 }
 
 export const EMPTY_POOL_DISTRIBUTION: PoolDistribution = {
@@ -36,6 +38,7 @@ export const EMPTY_POOL_DISTRIBUTION: PoolDistribution = {
   pendingByClass: { 1: 0, 2: 0, 3: 0 },
   statusMix: { pending: 0, accepted: 0, declined: 0, merged: 0 },
   oldestPendingAtMs: null,
+  lastCheckpointAtMs: null,
 };
 
 const DAY_MS = 86_400_000;
@@ -55,11 +58,20 @@ export function pendingAgeLabel(oldestPendingAtMs: number | null, nowMs: number)
  */
 export function formatPoolReport(dist: PoolDistribution, nowMs: number = Date.now()): string[] {
   const lines: string[] = [];
-  lines.push("Auto-capture pool (D105, observation-only — staged, NOT saved):");
+  lines.push("Auto-capture pool (D105/D107 — staged, NOT saved; review: open-memex capture-review):");
   if (!dist.exists) {
     lines.push("  no candidates staged yet; nothing is auto-saved (human accept required)");
     return lines;
   }
+  // Trigger health (D107): a stale checkpoint timestamp means the
+  // turn-end trigger is not running (e.g. an old plugin held by a
+  // resident opencode server) — visible here, not guessed at.
+  lines.push(
+    dist.lastCheckpointAtMs === null
+      ? "  last checkpoint: none recorded (trigger has not run since upgrade)"
+      : `  last checkpoint: ${new Date(dist.lastCheckpointAtMs).toISOString()} ` +
+          `(${pendingAgeLabel(dist.lastCheckpointAtMs, nowMs)} ago)`,
+  );
   const byScope =
     dist.pendingByScope.length > 0
       ? dist.pendingByScope.map((s) => `${s.scope}: ${s.pending}`).join(", ")

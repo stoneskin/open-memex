@@ -17,7 +17,24 @@ import { lastInjectionAttempt, formatInjectionAttempt } from "./store/injection.
 import { formatReuseReport } from "./reuse-report.ts";
 import { loadZoneReportData, pinMemory, unpinMemory, confirmLongTerm } from "./zones/store.ts";
 import { formatZoneReport } from "./zones/report.ts";
-import { poolDistribution } from "./capture/pool.ts";
+import {
+  listCandidates,
+  poolDistribution,
+  resolveCandidate,
+  type CandidateFilter,
+  type CandidateSource,
+  type TriageClass,
+} from "./capture/pool.ts";
+import { organizePool, similarMemories } from "./capture/organize.ts";
+import {
+  acceptCandidate,
+  bulkAccept,
+  bulkDecline,
+  bulkTargets,
+  declineCandidate,
+  undoCandidate,
+} from "./capture/review.ts";
+import { scopeLabel } from "./capture/pending-ledger.ts";
 import { formatPoolReport } from "./capture/pool-report.ts";
 import { DEFAULT_EXPANSIONS_WEIGHT } from "./retrieve/weights.ts";
 import { formatInventoryLine, truncationNote } from "./retrieve/display.ts";
@@ -246,6 +263,32 @@ Conflicts are never auto-resolved.
 Examples:
   open-memex resolve
   open-memex resolve 01ABC`,
+
+  "capture-review": `Batch-review auto-capture candidates staged in the global
+pending pool (D107, spec docs/design/auto-capture.md §7). Listing groups
+pending candidates by scope and class; opening the review first runs
+organizer-lite (exact-text fold + exact-hash merge into already-saved
+memories; semantic near-duplicates are shown as "similar to <id>" and
+never auto-merged). Accept saves through the normal memory path (Warm);
+decline leaves zero trace in the memory index; undo reverses either
+(accept-undo deletes the saved memory). Ids may be unique prefixes.
+
+Usage: open-memex capture-review [--scope <key>] [--class 1|2|3]
+         [--source user-text|tool-call|git-diff|decision-sentence]
+         [--limit N] [--no-organize] [--json]
+       open-memex capture-review accept|decline|undo <id...>
+       open-memex capture-review accept|decline --all
+         [--scope <key>] [--class 1|2|3] [--source S] [--dry-run]
+       open-memex capture-review organize [--json]
+
+Bulk accept/decline requires --all plus any filters; --dry-run lists
+what would be touched and changes nothing.
+
+Examples:
+  open-memex capture-review
+  open-memex capture-review decline --all --class 2
+  open-memex capture-review accept 01M9VTTJ
+  open-memex capture-review undo 01M9VTTJ`,
 
   "sync-status": `Show the project memory sync pipeline: when the index last synced
 and what triggered it, drafts waiting in the outbox (appdata), memories in the
@@ -679,6 +722,8 @@ Usage:
               [--global] [--yes]
   open-memex config [set <key> <value>]
   open-memex capture --dry-run "text"
+  open-memex capture-review [accept|decline|undo <id...>|organize]
+              [--all --scope <key> --class 1|2|3 --source S] [--dry-run] [--json]
   open-memex doctor
 
 Every command has its own help with description and examples:
@@ -2221,6 +2266,173 @@ function positionalArgs(argv: string[], booleans: ReadonlySet<string> = new Set(
     } catch (e) {
       console.error(`inventory failed: ${(e as Error).message}`);
       process.exit(2);
+    }
+    return;
+  }
+
+
+  // D107 slice 3: batch review of the auto-capture pool. Listing
+  // runs organizer-lite first (exact fold + exact-hash merge;
+  // semantic similarity is shown, never auto-merged). Accept saves
+  // Warm through the normal write path; decline is pool-only; undo
+  // reverses either. Flag-driven, scriptable, no prompts.
+  if (cmd === "capture-review") {
+    const sub = rest[0] && !rest[0].startsWith("--") ? rest[0] : "";
+    const args = sub ? rest.slice(1) : rest;
+    const booleans = new Set(["all", "dry-run", "json", "no-organize"]);
+    const flags = parseFlags(args, booleans);
+    const filter: CandidateFilter = {};
+    if (flags.scope) filter.scope = flags.scope;
+    if (flags.class) {
+      const cls = Number(flags.class);
+      if (cls !== 1 && cls !== 2 && cls !== 3) {
+        console.error(`capture-review: --class must be 1, 2, or 3 (got ${flags.class})`);
+        process.exit(2);
+      }
+      filter.triageClass = cls as TriageClass;
+    }
+    if (flags.source) filter.source = flags.source as CandidateSource;
+    if (flags.limit) filter.limit = Number(flags.limit);
+    const asJson = flags.json === "true";
+
+    if (sub === "organize") {
+      const r = organizePool();
+      if (asJson) {
+        console.log(JSON.stringify(r));
+      } else {
+        console.log(
+          `organizer-lite: folded ${r.folded} exact-text duplicate(s), ` +
+            `merged ${r.mergedIntoMemory} into already-saved memories, ` +
+            `${r.pendingAfter} pending remain.`,
+        );
+      }
+      return;
+    }
+
+    if (sub === "accept" || sub === "decline" || sub === "undo") {
+      if (flags.all === "true") {
+        if (sub === "undo") {
+          console.error("capture-review: undo takes explicit ids, not --all");
+          process.exit(2);
+        }
+        const targets = bulkTargets(filter);
+        if (flags["dry-run"] === "true") {
+          if (asJson) {
+            console.log(JSON.stringify({ dryRun: true, action: sub, matched: targets.length, ids: targets.map((t) => t.id) }));
+          } else {
+            console.log(`dry-run: ${sub} would touch ${targets.length} pending candidate(s); nothing changed.`);
+          }
+          return;
+        }
+        const r = sub === "accept" ? bulkAccept(filter) : bulkDecline(filter);
+        const counts = new Map<string, number>();
+        for (const res of r.results) counts.set(res.outcome, (counts.get(res.outcome) ?? 0) + 1);
+        if (asJson) {
+          console.log(JSON.stringify({ action: sub, matched: r.matched, outcomes: Object.fromEntries(counts), results: r.results }));
+        } else {
+          const summary = [...counts.entries()].map(([k, v]) => `${k} ${v}`).join(", ");
+          console.log(`${sub}: ${r.matched} candidate(s) — ${summary || "nothing pending matched"}.`);
+        }
+        return;
+      }
+      const ids = positionalArgs(args, booleans);
+      if (ids.length === 0) usage();
+      let failed = 0;
+      for (const raw of ids) {
+        const cand = resolveCandidate(raw);
+        if (!cand) {
+          console.error(`${sub} ${raw}: no unique candidate matches`);
+          failed++;
+          continue;
+        }
+        if (sub === "accept") {
+          const r = acceptCandidate(cand.id);
+          if (r.outcome === "saved") {
+            console.log(`accepted ${cand.id} -> memory ${r.memoryId} (${r.scope})${r.note ? `\n  note: ${r.note}` : ""}`);
+          } else if (r.outcome === "merged-exact") {
+            console.log(`accepted ${cand.id} -> already saved as ${r.memoryId}; candidate merged, not duplicated`);
+          } else {
+            console.error(`accept ${cand.id}: not pending (status ${cand.status})`);
+            failed++;
+          }
+        } else if (sub === "decline") {
+          if (declineCandidate(cand.id)) {
+            console.log(`declined ${cand.id} (zero trace in memory index; undo flips it back)`);
+          } else {
+            console.error(`decline ${cand.id}: not pending (status ${cand.status})`);
+            failed++;
+          }
+        } else {
+          const r = undoCandidate(cand.id);
+          if (r.outcome === "pending-again") {
+            console.log(`undo ${cand.id}: pending again`);
+          } else {
+            console.error(`undo ${cand.id}: ${r.outcome}${r.note ? ` — ${r.note}` : ""}`);
+            failed++;
+          }
+        }
+      }
+      if (failed > 0) process.exit(1);
+      return;
+    }
+
+    if (sub !== "") usage();
+
+    // Listing: organizer-lite on open (§7 re-check at review time),
+    // then pending grouped by scope, class order inside.
+    let organized: ReturnType<typeof organizePool> | null = null;
+    if (flags["no-organize"] !== "true") organized = organizePool();
+    const pending = listCandidates({ ...filter, status: "pending" });
+    if (asJson) {
+      console.log(
+        JSON.stringify({
+          organized,
+          pending: pending.map((c) => ({
+            id: c.id,
+            scope: c.scope,
+            triageClass: c.triageClass,
+            source: c.source,
+            proposedRoute: c.proposedRoute,
+            text: c.text,
+            createdAtMs: c.createdAtMs,
+            similar: similarMemories(c),
+          })),
+        }),
+      );
+      return;
+    }
+    if (organized && (organized.folded > 0 || organized.mergedIntoMemory > 0)) {
+      console.log(
+        `organizer-lite: folded ${organized.folded} exact-text duplicate(s), ` +
+          `merged ${organized.mergedIntoMemory} into already-saved memories.`,
+      );
+    }
+    if (pending.length === 0) {
+      console.log("No pending capture candidates. Nothing is auto-saved; accept is always explicit.");
+      return;
+    }
+    const byScope = new Map<string, typeof pending>();
+    for (const cand of pending) {
+      const list = byScope.get(cand.scope) ?? [];
+      list.push(cand);
+      byScope.set(cand.scope, list);
+    }
+    console.log(
+      `${pending.length} pending candidate(s). Accept/decline by id prefix, or in bulk ` +
+        `(capture-review decline --all --class 2). Similar = already-recorded near-duplicate, your call.`,
+    );
+    for (const [scope, cands] of [...byScope.entries()].sort((a, b) => b[1].length - a[1].length)) {
+      console.log(`\n${scopeLabel(scope)} (${scope}) — ${cands.length}`);
+      for (const cand of [...cands].sort((a, b) => a.triageClass - b.triageClass || a.createdAtMs - b.createdAtMs)) {
+        const ageDays = Math.floor((Date.now() - cand.createdAtMs) / 86_400_000);
+        const text = cand.text.length > 160 ? `${cand.text.slice(0, 159)}…` : cand.text;
+        console.log(
+          `  ${cand.id.slice(0, 14)} c${cand.triageClass} ${cand.source} -> ${cand.proposedRoute} (${ageDays}d) ${text}`,
+        );
+        for (const sim of similarMemories(cand)) {
+          console.log(`      similar to ${sim.id} (${sim.score.toFixed(2)}): ${sim.snippet}`);
+        }
+      }
     }
     return;
   }

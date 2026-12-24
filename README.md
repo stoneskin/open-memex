@@ -677,7 +677,8 @@ open-memex sessions start from what is already in context, not from questions:
    review, a one-line pending ledger rides along (auto-capture candidates
    staged in the global pool and/or outbox drafts awaiting submit, counts
    only) — mention it once, briefly, when it fits; never block the task on
-   it, and never treat staged candidates as saved memories.
+   it, and never treat staged candidates as saved memories. Candidates are
+   reviewed with `open-memex capture-review`, only when the user asks.
 2. If the block is empty or doesn't cover the current task, call `memory_search`
    **once** with the task's keywords (try 2–3 phrasings, both scopes) before
    concluding anything is missing. If there is no `[OPEN-MEMEX]` block in your
@@ -1091,9 +1092,13 @@ open-memex zones [--query "..."]   # three-tier zones, observation-only (D101): 
 open-memex zones pin <id...>       # pin: Hot resident by human intent, stored in frontmatter (survives rebuilds)
 open-memex zones unpin <id...>     # unpin: back to evidence-earned residence
 open-memex zones confirm <id...>   # confirm short-term → long-term Knowledge (verified bar asserted by a human)
-# auto-capture pool (D105/D106, in development): each completed turn stages
-# deterministic candidates into the global pending pool; sync-status shows the
-# distribution — observation-only, nothing auto-saved, human accept required
+# auto-capture pool (D105/D106/D107): each completed turn stages deterministic
+# candidates into the global pending pool; nothing auto-saved, human accept
+# required; sync-status shows the distribution + last-checkpoint health
+open-memex capture-review           # batch-review candidates, grouped by scope/class
+open-memex capture-review accept|decline|undo <id...>   # id prefixes OK
+open-memex capture-review decline --all --class 2        # bulk, filters: --scope/--class/--source
+open-memex capture-review organize  # exact-text fold + exact-hash merge (idempotent)
 open-memex migrate --to-v2 [--dry-run]   # v1 data → v2 (renames user scope to personal)
 ```
 

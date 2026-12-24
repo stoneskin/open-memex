@@ -28,7 +28,8 @@ user:
   outbox drafts awaiting submit, counts only), mention it once, briefly, when
   it fits the conversation; do not block the task on it, do not review or
   submit anything the user did not name, and never treat staged candidates
-  as saved memories.
+  as saved memories. Candidate review is `open-memex capture-review`
+  (CLI), only when the user asks.
 - If you see no `[OPEN-MEMEX]` block in your context at all, the injection did
   not run — call `memory_list` with scope `personal` first (preferences live
   there), then `memory_search` for the task, before concluding anything is

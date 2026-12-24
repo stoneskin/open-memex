@@ -35,10 +35,13 @@ docs, not here.
   announcement, daily cron organizer; no privacy isolation between one
   user's projects). Build approved 2026-12-13, core-first sequencing:
   slice 1 (pool core + rules + staging checkpoint + sync-status block +
-  A1 probe script, D105, 0.15.0-alpha.1) and slice 2 (trigger wiring on
+  A1 probe script, D105, 0.15.0-alpha.1), slice 2 (trigger wiring on
   the A1-measured event shapes + pending-ledger announcement, D106,
-  0.15.0-alpha.3) built; slices 3–4 remain — batch review, daily
-  organizer.
+  0.15.0-alpha.3), and slice 3 expanded (batch review CLI +
+  organizer-lite dedupe + rule tightening after the 1114-row
+  observation, D107, 0.15.0-alpha.4) built; slice 4 remains — daily
+  organizer (expiry cleanup + digest; semantic auto-merge downgraded
+  to proposal-only in D107).
 - [ ] Retrieval-eval fixture — project-scope tier.
 - [ ] Cross-agent study.
 - [ ] Injection-cost discipline (on-demand loading).

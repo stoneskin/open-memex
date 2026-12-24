@@ -133,8 +133,8 @@ yet. Syncing them into the repo for review is an explicit, user-approved step:
   line, mention it once, briefly, when it fits; do not block the task on
   it. For outbox drafts, call \`memory_status\` to see them, summarize them
   (one line each), and ask the user which ones to sync. Sync NOTHING the
-  user did not name. Staged candidates are NOT saved memories; review
-  happens only when the user asks.
+  user did not name. Staged candidates are NOT saved memories; review is
+  the \`open-memex capture-review\` CLI, only when the user asks.
 - When the user says "sync memory" (or "同步记忆"), run the sync
   flow above: call \`memory_status\`, summarize the outbox drafts, and ask which
   ones to sync. ALWAYS use the \`memory_status\` tool for this — never browse

@@ -1,10 +1,12 @@
 # Auto-capture design
 
-Status: **Approved 2026-12-13; slices 1–2 of 4 built** (slice 1 pool core:
+Status: **Approved 2026-12-13; slices 1–3 of 4 built** (slice 1 pool core:
 §8 store, §4–§6 rules, staging checkpoint, sync-status distribution, A1 probe
 script — D105, 0.15.0-alpha.1; slice 2 trigger wiring + session-start
 pending-ledger announcement on the A1-measured event shapes — D106,
-0.15.0-alpha.3). Slices 3–4 pending: batch review, daily organizer. Revised 2026-11-26 per thinktank review (standard tier, $0.13, verdict REVISE). Revised again 2026-12-13 per Stone's direction: staging moves to a **global pending pool** visible from any project, session-start notification replaces same-project wake, and a daily cron organizes the pool (§2.8, §7, §8). The capture side (rules, triage, exits) is unchanged.
+0.15.0-alpha.3; slice 3 expanded after the 9-day observation — batch
+review CLI, organizer-lite dedupe, Layer A rule tightening — D107,
+0.15.0-alpha.4). Slice 4 pending: daily organizer (expiry + digest). Revised 2026-11-26 per thinktank review (standard tier, $0.13, verdict REVISE). Revised again 2026-12-13 per Stone's direction: staging moves to a **global pending pool** visible from any project, session-start notification replaces same-project wake, and a daily cron organizes the pool (§2.8, §7, §8). The capture side (rules, triage, exits) is unchanged.
 Date: 2026-11-26. Author: Muse.
 Parent: V2-DESIGN §18 item (7). Companion spec: `docs/design/three-tier-zones.md`
 (PR #85, merged 2026-11-26).
@@ -268,6 +270,11 @@ Named 'classes', not 'tiers', to avoid collision with the zones spec's Hot/Warm/
 Triage rules live in one place, are fixture-tested, and are versioned with the
 spec. Thresholds (e.g. how many tool calls make a "session with no outcome") are
 calibrated from the observation phase (§9), not hard-coded from intuition.
+Observation verdict (2026-12-24, D107): 1114 pending in 9 days, class 1 at
+51% — class 1 is now reserved for user-voice decision/correction/preference
+sentences plus error+fix pairs; assistant sentences are class 3 under
+narrower patterns; repo-affecting tool calls aggregate into one class-3
+candidate per turn; class-2 audit rows no longer stage by default.
 
 ## §6 Q4 — Routing: four exits, simple v1 rules
 
@@ -356,7 +363,11 @@ user chooses).
   vendor-reported). Before slice 4 builds, decide whether the ≥ 0.9 tier
   stays auto-merge or downgrades to proposal-only (marked "likely
   duplicate", human confirms in review). Exact-hash merge is not in
-  question; the semantic tier is. The
+  question; the semantic tier is. **Decided by default in slice 3
+  (D107): downgrade-to-proposal** — organizer-lite auto-merges exact
+  hash only; all semantic similarity (0.8–0.9 and ≥ 0.9) is shown in
+  review as "similar to <id>" for a human decision. Revisit only with
+  labeled accept/decline data showing the human confirms ~always. The
   cron *organizes*; it does not *notify* — no desktop popup nobody sees, no
   mail dependency against local-first. Notification stays with the
   session-start announcement, which reads the pool (and the digest) at the

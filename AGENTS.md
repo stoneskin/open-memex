@@ -35,7 +35,8 @@ npm run typecheck                                    # tsc --noEmit — the only
 npm run cli -- where | list | search "q" | add ... | forget <id> | reindex
 npm run cli -- useful <id...>                            # D77-L2: explicit useful signal + cumulative counters
 npm run cli -- <command> --help                          # per-command help (AI assistants discover flags this way)
-npm run cli -- sync-status                                  # last sync time/kind + outbox drafts + repo review states + uncommitted files + D77 reuse report + zones distribution (D101) + auto-capture pool distribution (D105)
+npm run cli -- sync-status                                  # last sync time/kind + outbox drafts + repo review states + uncommitted files + D77 reuse report + zones distribution (D101) + auto-capture pool distribution + last-checkpoint health (D105/D107)
+npm run cli -- capture-review [accept|decline|undo <id...>|organize] [--all --scope <key> --class 1|2|3 --source S] [--dry-run] [--json]   # D107 batch review of the auto-capture pool: grouped listing (organizer-lite runs on open), bulk/per-item accept (saves Warm) / decline (pool-only) / undo; CLI only
 npm run cli -- zones [--query "..."]                        # zones v1 (observation-only, D101): zone distribution per scope, useful-interval histogram, staging recall@5, review queue, consolidation proposals — computed, NOT injected; `zones pin|unpin|confirm <id...>` for the human decisions
 npm run cli -- inventory [--format text|json|html] [--scope both]  # what is remembered, in the open (D68); personal-bearing output refused inside a git worktree without --allow-personal
 npm run cli -- audit [--scope project|personal|both]            # memory health: near-dup pairs, stale actives, broken chains, personal-in-repo, expired working-state notes (read-only)
@@ -240,8 +241,22 @@ candidate text). The pool DB is separate from `index.db` so a rebuild cannot
 drop pending rows. Slice 2 wired the trigger on the A1-measured shapes
 (v2: `session.execution.succeeded` ends a turn — there is no v2
 `session.idle`; v1: `session.idle` + tool hooks) plus the ledger
-announcement; review/organizer are slices 3–4. `cfg.autoCapture` (default
-on) gates subscription, staging, and the ledger line. Rules are pure and
+announcement. Slice 3 (D107, after the 9-day observation: 1114 pending,
+class 1 at 51%) added the `capture-review` CLI (grouped listing, bulk
+accept/decline by scope/class/source, per-item accept/decline/undo by id
+prefix — CLI only, MCP stays 13), organizer-lite dedupe (exact-text fold
+keeping evidence pointers + exact-hash merge into saved memories;
+semantic similarity is shown as "similar to <id>", never auto-merged —
+bitter-lesson downgrade-to-proposal), and tightened Layer A rules
+(class 1 = user voice + error-fix pairs only; assistant sentences class
+3 under narrower patterns; repo-affecting tool calls aggregate to one
+class-3 candidate per turn; class-2 audit rows off by default). Accept
+saves Warm through the normal write path and records
+`accepted_memory_id` so undo can delete the saved memory; decline is
+pool-only. Every checkpoint records `last_checkpoint_at_ms` in the pool
+DB; sync-status shows it as the trigger-health line. Slice 4 (daily
+organizer: expiry + digest) remains. `cfg.autoCapture` (default on)
+gates subscription, staging, and the ledger line. Rules are pure and
 fixture-pinned; a pattern that fires wrongly is fixed in the rule, never
 with a model call.
 

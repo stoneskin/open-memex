@@ -349,7 +349,14 @@ user chooses).
     same fact collapse into one row keeping every evidence pointer (Q10
     threshold; exact-text only until calibrated).
   Auto-merge is undoable like everything else (§2.7): the row stays in the pool
-  marked `merged` with its target, and undo flips it back to `pending`. The
+  marked `merged` with its target, and undo flips it back to `pending`.
+  *Open consideration (2026-12-23, bitter-lesson evidence):* write-time
+  compression/consolidation showed zero-to-negative gain on strong models
+  (Arjun Kumar, "The bitter lesson for agent memory", 2026-12-02 —
+  vendor-reported). Before slice 4 builds, decide whether the ≥ 0.9 tier
+  stays auto-merge or downgrades to proposal-only (marked "likely
+  duplicate", human confirms in review). Exact-hash merge is not in
+  question; the semantic tier is. The
   cron *organizes*; it does not *notify* — no desktop popup nobody sees, no
   mail dependency against local-first. Notification stays with the
   session-start announcement, which reads the pool (and the digest) at the

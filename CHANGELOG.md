@@ -7,6 +7,18 @@ rationale behind each decision lives in the decision log in
 [docs/V2-DESIGN.md](docs/V2-DESIGN.md). Pre-release builds published under
 the `@alpha` tag are development snapshots and are not listed individually.
 
+## [0.14.1] - 2026-12-24
+
+- D108 MCP tool annotations corrected: `memory_promote`, `memory_resolve`,
+  `memory_supersede`, `memory_submit`, `memory_pr_status` (apply mode) and
+  `memory_workingstate` rewrite or overwrite files in place but were annotated
+  `destructiveHint: false`, so clients that gate confirmation on the hint
+  (e.g. Codex CLI) could run them without asking. All six now carry
+  `destructiveHint: true`; the full 13-tool annotation table is pinned by a
+  test. Reported privately by an independent researcher; no behavior change
+  beyond the annotations. (Same fix as 0.15.0-alpha.5, backported to the
+  stable line.)
+
 ## [0.14.0] - 2026-12-13
 
 - D103 GitHub Copilot CLI is a first-class init target (issue #110): `open-memex init` wired VS Code, Cursor, opencode and Visual Studio, but not GitHub Copilot CLI or VS Code's Copilot harness — neither reads VS Code's `mcp.json`; both read one user-level `~/.copilot/mcp-config.json` (`$COPILOT_HOME` when set), so `init` wrote instructions telling the agent to call `memory_*` tools that were never loaded, while `doctor` still said "All checks passed". `copilot` now joins the init clients (aliases `copilot-cli`, `github-copilot`): `init --client copilot` writes the user-level entry, auto-detect includes Copilot when the `copilot` bin is on PATH or `~/.copilot` exists, `uninstall --client copilot` removes it, and `mcp --print-config copilot` prints the snippet. The launch form is **always `npx -y open-memex mcp`**, never a bare binary: GitHub's MCP registry SDK fingerprints the npx form as `v1:package:npm:open-memex`, while a bare `open-memex` has no fingerprint, so a Registry-only organization allowlist can never match a durable global install — the failure mode #110 hit on a managed machine. `doctor` gains a `copilot-mcp` check that reads the config Copilot actually reads: instructions present but no server entry FAILS with the `init --client copilot` fix, and when the bin is on PATH it probes `copilot mcp list` best-effort and FAILS on a reported policy block, naming the CLI fallback. The instructions block (and the bundled skill) no longer says "otherwise ignore this section": when `memory_*` tools are missing, the agent must use the CLI through the shell with `--scope both`, so personal memories are not hidden by the project-scope default. Explicitly not in this release: the proposed `sessionStart` hook fallback, recorded in the §18 backlog instead. No MCP tool/protocol change (still 13).

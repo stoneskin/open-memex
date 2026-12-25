@@ -600,6 +600,16 @@ console.log("== MCP tools ==");
   const names: string[] = (tools.result?.tools || []).map((t: any) => t.name);
   const expected = ["memory_add","memory_forget","memory_list","memory_pr_status","memory_promote","memory_propose","memory_resolve","memory_search","memory_status","memory_submit","memory_supersede"];
   ok("11 MCP tools listed", expected.every((n) => names.includes(n)), names.join(","));
+  // Annotation honesty: destructiveHint must match what the tool can do.
+  // false = purely additive; anything that rewrites/moves/deletes in place
+  // (or can, in its worst mode) must be true so clients confirm first.
+  const ann: Record<string, any> = Object.fromEntries((tools.result?.tools || []).map((t: any) => [t.name, t.annotations || {}]));
+  const destructive = ["memory_forget","memory_promote","memory_pr_status","memory_resolve","memory_submit","memory_supersede","memory_workingstate"];
+  const additive = ["memory_add","memory_propose","memory_useful"];
+  const readonly = ["memory_list","memory_search","memory_status"];
+  ok("destructive tools annotated destructiveHint:true", destructive.every((n) => ann[n]?.destructiveHint === true), JSON.stringify(ann));
+  ok("additive tools annotated destructiveHint:false", additive.every((n) => ann[n]?.destructiveHint === false), JSON.stringify(ann));
+  ok("read-only tools annotated readOnlyHint:true", readonly.every((n) => ann[n]?.readOnlyHint === true), JSON.stringify(ann));
 
   let m = await call("memory_add", { content: "mcptest fact via MCP", type: "fact" });
   const mid = (m.text.match(/([A-Z0-9]{26})/) || [])[1] || "";

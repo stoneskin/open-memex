@@ -273,7 +273,7 @@ export async function runMcpServer() {
     {
       description: TOOL_DESCRIPTIONS.memory_supersede,
       inputSchema: z.object(memorySupersedeArgs),
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
     withSync((args) => toMcp(withOutboxNote(getScope().key, supersedeMemory(cfg, args), "call memory_status to review"))),
   );
@@ -313,7 +313,7 @@ export async function runMcpServer() {
     {
       description: TOOL_DESCRIPTIONS.memory_submit,
       inputSchema: z.object(memorySubmitArgs),
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
     withSync((args) => toMcp(withOutboxNote(getScope().key, submitMemoriesOp(args), "call memory_status to review"))),
   );
@@ -333,7 +333,7 @@ export async function runMcpServer() {
     {
       description: TOOL_DESCRIPTIONS.memory_promote,
       inputSchema: z.object(memoryPromoteArgs),
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
     withSync((args) => toMcp(promoteMemoryOp(args))),
   );
@@ -343,7 +343,7 @@ export async function runMcpServer() {
     {
       description: TOOL_DESCRIPTIONS.memory_resolve,
       inputSchema: z.object(memoryResolveArgs),
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
     withSync((args) => toMcp(resolveMemoryOp(args))),
   );
@@ -353,7 +353,7 @@ export async function runMcpServer() {
     {
       description: TOOL_DESCRIPTIONS.memory_pr_status,
       inputSchema: z.object(memoryPrStatusArgs),
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
     withSync((args) => toMcp(prStatusOp(args))),
   );
@@ -363,7 +363,7 @@ export async function runMcpServer() {
     {
       description: TOOL_DESCRIPTIONS.memory_workingstate,
       inputSchema: z.object(memoryWorkingStateArgs),
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
     withSync((args) => toMcp(workingStateMemory(getScope, cfg, args))),
   );

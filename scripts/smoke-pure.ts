@@ -16,6 +16,10 @@ import {
   DEFAULT_FEEDBACK_BAND_RATIO,
 } from "../src/retrieve/feedback.ts";
 import { formatReuseReport } from "../src/reuse-report.ts";
+import { formatCaptureDigest } from "../src/capture/digest.ts";
+import { suggestThresholds, formatThresholdSuggestions } from "../src/curate-thresholds.ts";
+import { selectZombieReviewQueue, formatZombieReviewQueue } from "../src/zombie-review.ts";
+import { memexCaptureCommandTarget } from "../src/init.ts";
 import {
   planAliasExpansions,
   rewriteQueryOnce,
@@ -2468,7 +2472,7 @@ console.log("== D105 auto-capture Layer A rules (slice 1) ==");
         { scope: "personal", pending: 2 },
       ],
       pendingByClass: { 1: 2, 2: 1, 3: 2 },
-      statusMix: { pending: 5, accepted: 1, declined: 1, merged: 0 },
+      statusMix: { pending: 5, accepted: 1, declined: 1, merged: 0, expired: 0 },
       oldestPendingAtMs: 1_000_000,
       lastCheckpointAtMs: 1_000_000,
     },
@@ -2581,7 +2585,7 @@ console.log("== D106 auto-capture trigger wiring (slice 2) ==");
       { scope: "personal", pending: 2 },
     ],
     pendingByClass: { 1: 2, 2: 1, 3: 2 },
-    statusMix: { pending: 5, accepted: 0, declined: 0, merged: 0 },
+    statusMix: { pending: 5, accepted: 0, declined: 0, merged: 0, expired: 2 },
     oldestPendingAtMs: now - 3 * 86_400_000,
     lastCheckpointAtMs: now,
   };
@@ -2671,6 +2675,77 @@ console.log("== D107 auto-capture rule tightening (slice 3) ==");
   ok("class-2 audit row stages when stageClass2Audit is on",
     r.candidates.length === 1 && r.candidates[0].triageClass === 2,
     JSON.stringify(r.candidates));
+}
+
+
+// ---- D109: digest / threshold suggestions / zombie queue / command path ----
+{
+  const digest = formatCaptureDigest(
+    {
+      exists: true,
+      pendingTotal: 3,
+      pendingByScope: [{ scope: "personal", pending: 3 }],
+      pendingByClass: { 1: 1, 2: 0, 3: 2 },
+      statusMix: { pending: 3, accepted: 8, declined: 2, merged: 1, expired: 4 },
+      oldestPendingAtMs: Date.now() - 2 * 86_400_000,
+      lastCheckpointAtMs: null,
+    },
+    { folded: 1, mergedIntoMemory: 1, expired: 4, retentionDays: 30, dryRun: false },
+  );
+  ok("digest reports rates, expiry trace, never-saved warning",
+    digest.includes("accept rate: 80.0% (8/10)") &&
+      digest.includes("expired 4") &&
+      digest.includes("NOT saved memories") &&
+      digest.includes("undoable"),
+    digest);
+  const dry = formatCaptureDigest(
+    { exists: false, pendingTotal: 0, pendingByScope: [], pendingByClass: { 1: 0, 2: 0, 3: 0 },
+      statusMix: { pending: 0, accepted: 0, declined: 0, merged: 0, expired: 0 },
+      oldestPendingAtMs: null, lastCheckpointAtMs: null },
+    { folded: 0, mergedIntoMemory: 0, expired: 0, retentionDays: 30, dryRun: true },
+  );
+  ok("digest dry-run + no-decisions rate is honest n/a",
+    dry.includes("dry-run") && dry.includes("n/a (no decisions yet)"), dry);
+
+  const sugg = suggestThresholds([
+    { kind: "merge", signal: "merge:semantic", accepted: 19, declined: 1, undone: 0 },
+    { kind: "split", signal: "split:overlong", accepted: 2, declined: 8, undone: 2 },
+    { kind: "type", signal: "type:decision", accepted: 3, declined: 0, undone: 0 },
+    { kind: "tags", signal: "tags:inferred", accepted: 7, declined: 3, undone: 1 },
+  ]);
+  ok("threshold suggestions: promote / tighten / insufficient / keep",
+    sugg[0].suggestion === "consider-promoting" &&
+      sugg[1].suggestion === "consider-tightening" &&
+      sugg[2].suggestion === "insufficient-data" &&
+      sugg[3].suggestion === "keep",
+    JSON.stringify(sugg));
+  ok("threshold report says report-only",
+    formatThresholdSuggestions(sugg).includes("no threshold changes automatically"));
+  ok("threshold empty state",
+    formatThresholdSuggestions([]).includes("nothing to learn from"));
+
+  const entry = (id: string, retrieved: number, useful: number, status = "active") => ({
+    id, scopeKey: "personal", scopeLabel: "personal", type: "fact",
+    reviewState: "draft", status, retrieved, useful,
+    usefulSelf: useful, usefulTeam: 0, snippet: id,
+  });
+  const queue = selectZombieReviewQueue([
+    entry("z1", 9, 0), entry("z2", 5, 0), entry("low", 4, 0),
+    entry("used", 20, 1), entry("gone", 30, 0, "archived"),
+  ]);
+  ok("zombie queue: active + retrieved>=5 + never useful, sorted",
+    queue.map((e) => e.id).join(",") === "z1,z2", JSON.stringify(queue.map((e) => e.id)));
+  ok("zombie queue marking-only wording",
+    formatZombieReviewQueue(queue).includes("nothing was demoted, evicted, or deleted"));
+  ok("zombie queue empty state",
+    formatZombieReviewQueue([]).includes("none marked"));
+
+  ok("memex-capture command target is opencode command dir",
+    memexCaptureCommandTarget({ home: "/home/u", xdgConfigHome: "/home/u/.config" })
+      .endsWith("opencode/command/memex-capture.md") ||
+    memexCaptureCommandTarget({ home: "/home/u", xdgConfigHome: "/home/u/.config" })
+      .endsWith("opencode\\command\\memex-capture.md"),
+    memexCaptureCommandTarget({ home: "/home/u", xdgConfigHome: "/home/u/.config" }));
 }
 
 console.log(fails === 0 ? "\nALL PASS" : `\n${fails} FAILURES`);

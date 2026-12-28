@@ -6,7 +6,7 @@ script — D105, 0.15.0-alpha.1; slice 2 trigger wiring + session-start
 pending-ledger announcement on the A1-measured event shapes — D106,
 0.15.0-alpha.3; slice 3 expanded after the 9-day observation — batch
 review CLI, organizer-lite dedupe, Layer A rule tightening — D107,
-0.15.0-alpha.4). Slice 4 pending: daily organizer (expiry + digest). Revised 2026-11-26 per thinktank review (standard tier, $0.13, verdict REVISE). Revised again 2026-12-13 per Stone's direction: staging moves to a **global pending pool** visible from any project, session-start notification replaces same-project wake, and a daily cron organizes the pool (§2.8, §7, §8). The capture side (rules, triage, exits) is unchanged.
+0.15.0-alpha.4). Slice 4 built in D109 (0.15.0-alpha.6): daily organizer (`capture-digest` expiry + digest) and the `/memex-capture` command. Revised 2026-11-26 per thinktank review (standard tier, $0.13, verdict REVISE). Revised again 2026-12-13 per Stone's direction: staging moves to a **global pending pool** visible from any project, session-start notification replaces same-project wake, and a daily cron organizes the pool (§2.8, §7, §8). The capture side (rules, triage, exits) is unchanged.
 Date: 2026-11-26. Author: Muse.
 Parent: V2-DESIGN §18 item (7). Companion spec: `docs/design/three-tier-zones.md`
 (PR #85, merged 2026-11-26).

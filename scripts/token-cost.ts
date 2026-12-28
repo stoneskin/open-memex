@@ -131,7 +131,7 @@ console.log(`method: exact string character counts; tokens = chars / 4 (rough es
 console.log(`fixture: ${PROJECT_MEMORIES.length} project + ${PERSONAL_MEMORIES.length} personal memories + graph outline, default config`);
 console.log("");
 console.log(`(a) session-start injection block : ${a.chars} chars  ~ ${a.tokens} tokens  (once per session, not per turn)`);
-console.log(`(b) MCP tool descriptions (13)    : ${b.chars} chars  ~ ${b.tokens} tokens  (once per session at handshake)`);
+console.log(`(b) MCP tool descriptions (${Object.keys(TOOL_DESCRIPTIONS).length})    : ${b.chars} chars  ~ ${b.tokens} tokens  (once per session at handshake)`);
 console.log(`total                             : ${totalChars} chars  ~ ${totalTokens} tokens`);
 console.log("");
 console.log("The block text measured:");

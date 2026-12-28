@@ -12,7 +12,7 @@ via `prepublishOnly` — Node refuses `--experimental-strip-types` for files und
 
 - **opencode host** loads `src/index.ts` under embedded **Bun**. SQLite here is `bun:sqlite` (built-in).
 - **CLI** (`src/cli.ts`) and smoke tests run under **Node 22+** with `--experimental-strip-types`. SQLite here is `better-sqlite3` (native module).
-- **MCP server** (`src/mcp.ts`, stdio) runs under **Node 22+** with `--experimental-strip-types`. It exposes the same thirteen memory tools to any MCP client (VS Code Copilot, Cursor, Claude Code). **stdout is the protocol channel — never log to stdout in `mcp.ts`; diagnostics go to stderr.**
+- **MCP server** (`src/mcp.ts`, stdio) runs under **Node 22+** with `--experimental-strip-types`. It exposes the same fourteen memory tools to any MCP client (VS Code Copilot, Cursor, Claude Code). **stdout is the protocol channel — never log to stdout in `mcp.ts`; diagnostics go to stderr.**
 
 `src/store/db.ts` picks the backend at runtime by sniffing `globalThis.Bun`. Both backends share the same surface (`new Database(path)`, `.exec`, `.prepare().run/all/get`, `.close`). Any DB code you write must stay on that common subset — do not import `better-sqlite3` or `bun:sqlite` directly outside `db.ts`. The Node driver is pinned to the `better-sqlite3` 13 N-API line (D72): the pre-13 `node::ObjectWrap` build aborts intermittently on Node 24.19+ when a prepared statement is finalized by GC.
 
@@ -37,6 +37,10 @@ npm run cli -- useful <id...>                            # D77-L2: explicit usef
 npm run cli -- <command> --help                          # per-command help (AI assistants discover flags this way)
 npm run cli -- sync-status                                  # last sync time/kind + outbox drafts + repo review states + uncommitted files + D77 reuse report + zones distribution (D101) + auto-capture pool distribution + last-checkpoint health (D105/D107)
 npm run cli -- capture-review [accept|decline|undo <id...>|organize] [--all --scope <key> --class 1|2|3 --source S] [--dry-run] [--json]   # D107 batch review of the auto-capture pool: grouped listing (organizer-lite runs on open), bulk/per-item accept (saves Warm) / decline (pool-only) / undo; CLI only
+npm run cli -- capture-digest [--dry-run] [--retention-days N] [--out <file>] [--json]   # D109 slice 4 daily organizer: dedupe + expiry (30d default; expired rows kept, undoable, never auto-saved) + digest file at data root; schedule via cron/Task Scheduler, no resident process
+npm run cli -- auto-draft add [--scope project|personal] "text" | list [--json]   # D61 auto-draft (D109): stage a checkpoint draft in the pool (source auto-draft) for human confirm via capture-review; never saved directly
+npm run cli -- zombies [--min N] [--json]                        # D92 zombie review queue (D109): marking only — never demote/evict/delete automatically
+npm run cli -- curate thresholds [--json]                        # threshold-learning suggestions from curation_feedback (D109): report only, thresholds never change automatically
 npm run cli -- zones [--query "..."]                        # zones v1 (observation-only, D101): zone distribution per scope, useful-interval histogram, staging recall@5, review queue, consolidation proposals — computed, NOT injected; `zones pin|unpin|confirm <id...>` for the human decisions
 npm run cli -- inventory [--format text|json|html] [--scope both]  # what is remembered, in the open (D68); personal-bearing output refused inside a git worktree without --allow-personal
 npm run cli -- audit [--scope project|personal|both]            # memory health: near-dup pairs, stale actives, broken chains, personal-in-repo, expired working-state notes (read-only)
@@ -186,9 +190,9 @@ re-explain what memory may already hold. The no-block fallback ("no
 `[OPEN-MEMEX]` block at all → `memory_list` scope personal first", D98) is
 plugin-path-only — it lives in the skill and the READMEs, not in
 `SERVER_INSTRUCTIONS`, because an MCP client has no injection step to fail
-and its search-first rule already covers a thin brief. Do not invent tool names for it —
-§18's `memory_recall` does not exist — and do not add an MCP tool or CLI
-verb for the ritual.
+and its search-first rule already covers a thin brief. `memory_recall` (D109, 14th tool) is the one-call form of the ritual
+(working-state + pending count + query hits/recent, evidence ids);
+the ritual text still stands on its own for clients without it.
 
 ## Lifecycle invariants (design §3.3)
 
@@ -244,7 +248,7 @@ drop pending rows. Slice 2 wired the trigger on the A1-measured shapes
 announcement. Slice 3 (D107, after the 9-day observation: 1114 pending,
 class 1 at 51%) added the `capture-review` CLI (grouped listing, bulk
 accept/decline by scope/class/source, per-item accept/decline/undo by id
-prefix — CLI only, MCP stays 13), organizer-lite dedupe (exact-text fold
+prefix — CLI only), organizer-lite dedupe (exact-text fold
 keeping evidence pointers + exact-hash merge into saved memories;
 semantic similarity is shown as "similar to <id>", never auto-merged —
 bitter-lesson downgrade-to-proposal), and tightened Layer A rules
@@ -254,8 +258,12 @@ class-3 candidate per turn; class-2 audit rows off by default). Accept
 saves Warm through the normal write path and records
 `accepted_memory_id` so undo can delete the saved memory; decline is
 pool-only. Every checkpoint records `last_checkpoint_at_ms` in the pool
-DB; sync-status shows it as the trigger-health line. Slice 4 (daily
-organizer: expiry + digest) remains. `cfg.autoCapture` (default on)
+DB; sync-status shows it as the trigger-health line. Slice 4 (D109) shipped the daily organizer (`capture-digest`: dedupe +
+30-day expiry flipping rows to `expired` — kept and undoable, never
+auto-saved — + digest file), the `/memex-capture` opencode command
+(bundled `commands/memex-capture.md`, init installs/uninstall removes),
+and D61 auto-draft staging (`auto-draft add`, source `auto-draft`,
+human confirm in review). `cfg.autoCapture` (default on)
 gates subscription, staging, and the ledger line. Rules are pure and
 fixture-pinned; a pattern that fires wrongly is fixed in the rule, never
 with a model call.
@@ -277,7 +285,7 @@ Every mutating path must call `refreshGraphQuiet` after the write — if you add
 one (new tool, CLI verb, keyword-capture pattern, review transition), add the
 refresh in the same change. The graph covers the cwd's **project** scope only (no `--scope`, personal
 never graphs) and the interface is **CLI only** — the MCP surface stays at
-thirteen tools. `graph lint` reports only (orphans / dangling / stale); an edge
+fourteen tools. `graph lint` reports only (orphans / dangling / stale); an edge
 endpoint that exists in *another* scope is a legitimate foreign link (a propose
 copy's `derived_from`), so lint skips it — pass `loadAllMemoryIds()` as the
 foreign set, never "fix" it by dropping the edge. The LLM half (semantic

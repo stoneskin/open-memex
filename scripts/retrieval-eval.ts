@@ -27,14 +27,18 @@ import { recordRetrieved, recordUseful } from "../src/store/usage.ts";
 import { memoriesDirPath } from "../src/paths.ts";
 
 const K = 5;
+const PROJECT_SCOPE_KEY = "project__retrieval-eval__000000000000";
 
 // --- seed ---
-const dir = memoriesDirPath("personal");
-fs.mkdirSync(dir, { recursive: true });
 for (const m of MEMORIES) {
+  const scopeKey = m.scope === "project" ? PROJECT_SCOPE_KEY : "personal";
+  const dir = memoriesDirPath(scopeKey);
+  fs.mkdirSync(dir, { recursive: true });
   const fm = normalizeFrontmatter({
     id: m.id,
-    scope: "personal",
+    scope: m.scope ?? "personal",
+    scope_key: scopeKey,
+    review_state: m.reviewState ?? "draft",
     type: m.type,
     tags: m.tags,
     aliases: m.aliases,
@@ -45,6 +49,7 @@ for (const m of MEMORIES) {
   fs.writeFileSync(path.join(dir, `${m.id}.md`), serialize(fm, m.body), "utf8");
 }
 const stats = syncScope("personal");
+const projectStats = syncScope(PROJECT_SCOPE_KEY);
 // D79: seed the D77-L2 counters the feedback slice needs. This is the
 // "telemetry a real user already produced" — written through the same store
 // API as the tool surfaces, not injected into the ranking. The baseline
@@ -54,7 +59,7 @@ for (const m of MEMORIES) {
   for (let i = 0; i < m.usage.retrieved; i++) recordRetrieved([m.id]);
   for (let i = 0; i < (m.usage.usefulSelf ?? 0); i++) recordUseful(m.id, "self", "tool");
 }
-console.log(`seeded ${MEMORIES.length} memories (indexed: ${stats.added})\n`);
+console.log(`seeded ${MEMORIES.length} memories (indexed: personal ${stats.added}, project ${projectStats.added})\n`);
 
 // --- run ---
 interface Metrics {
@@ -79,7 +84,9 @@ function run(feedback: boolean): Metrics {
   for (const q of QUERIES) {
     const stats = { ftsQuery: "", candidates: 0, hiddenSuperseded: 0, hiddenExcluded: 0, aliasExpansions: [] as string[] };
     const hits = search(q.query, {
-      scopeKeys: ["personal"],
+      scopeKeys: (q.scopes ?? ["personal"]).map((sc) =>
+        sc === "project" ? PROJECT_SCOPE_KEY : "personal",
+      ),
       limit: 50,
       stats,
       feedback,
@@ -133,7 +140,7 @@ for (const q of QUERIES) {
 }
 
 console.log(`\n==== retrieval-eval: baseline vs D79 feedback ====`);
-console.log(`corpus : ${MEMORIES.length} memories (personal scope, single tier)`);
+console.log(`corpus : ${MEMORIES.length} memories (personal + project review tiers)`);
 console.log(`queries: ${QUERIES.length}`);
 if (bandRatio !== undefined) console.log(`band   : ${bandRatio} (RETRIEVAL_FEEDBACK_BAND override)`);
 console.log(row("baseline", baseline));
@@ -151,6 +158,12 @@ if (feedbackQueries.length > 0) {
     const rw = (w.get(q.query) ?? -1) + 1;
     console.log(`  ${rb} → ${rw}  query="${q.query}" gold=${q.gold.join(",")}`);
   }
+}
+
+const projectQueries = QUERIES.filter((q) => q.slice === "project");
+if (projectQueries.length > 0) {
+  console.log(`\nproject-scope tier (${projectQueries.length} queries, D30 review tiers):`);
+  console.log(row("baseline", metricsFor(projectQueries, baseline.ranks)));
 }
 
 if (misses.length > 0) {

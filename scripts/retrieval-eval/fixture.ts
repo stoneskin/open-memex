@@ -1,9 +1,13 @@
 /**
  * Synthetic retrieval-eval fixture (D77).
  *
- * 60 personal-scope memories + 47 queries with gold ids. Written BEFORE
- * running the eval — the fixture is the test, not tuned to the results.
- * All memories share one scope/tier so the measured ranking is pure BM25.
+ * 60 personal-scope memories + 47 queries with gold ids, plus the
+ * project-scope tier (D109): 8 project memories across review states
+ * (approved/published/proposed/draft) + 6 queries, so the D30 review
+ * tiers are measured, not assumed. Written BEFORE running the eval —
+ * the fixture is the test, not tuned to the results. The personal
+ * corpus shares one scope/tier so its ranking is pure BM25; project
+ * queries search both scopes, the way the tools do.
  * Mixed EN/ZH; includes paraphrase and synonym queries (the hard cases
  * from the retrieval-robustness question), near-duplicate distractors,
  * D81 user-defined alias vocabulary (bidirectional query-time expansion:
@@ -14,6 +18,9 @@
 
 export interface FixtureMemory {
   id: string;
+  /** D109 project tier: default personal; project memories carry a review state. */
+  scope?: "personal" | "project";
+  reviewState?: "draft" | "proposed" | "approved" | "published";
   type: string;
   tags: string[];
   aliases?: string[];
@@ -37,6 +44,8 @@ export interface FixtureQuery {
   note: string;
   /** Optional reporting slice, e.g. "feedback" for the D79 weighting rows. */
   slice?: string;
+  /** D109: scopes to search; default personal (the original corpus). */
+  scopes?: Array<"personal" | "project">;
 }
 
 export const MEMORIES: FixtureMemory[] = [
@@ -172,6 +181,19 @@ export const MEMORIES: FixtureMemory[] = [
     usage: { retrieved: 5 },
     body: "Auth policy: SSO provider config, OIDC login flow, password login removal checklist, and SSO provider ownership are documented in the auth policy wiki; internal tools login through the SSO provider.",
   },
+
+  // ---- D109 project-scope tier: review states (D30) ----
+  // Pairs on one topic: the reviewed memory is the gold; the draft
+  // distractor repeats query vocabulary so plain BM25 alone could
+  // rank it first — the tier must keep reviewed knowledge ahead.
+  { id: "mem-061", scope: "project", reviewState: "approved", type: "decision", tags: ["api", "gateway"], body: "The API gateway rate limit is 600 requests per minute per client; burst allowance is 100. Changes need platform review." },
+  { id: "mem-062", scope: "project", reviewState: "draft", type: "fact", tags: ["api", "gateway"], body: "API gateway rate limit notes: gateway rate limit, client rate limit, burst rate limit and gateway limit dashboards are linked from the gateway wiki page." },
+  { id: "mem-063", scope: "project", reviewState: "published", type: "constraint", tags: ["db", "migration"], body: "Schema migrations run expand-contract: add the new column first, backfill, then drop the old column in the next release." },
+  { id: "mem-064", scope: "project", reviewState: "proposed", type: "fact", tags: ["db", "migration"], body: "Migration checklist draft: schema migration expand contract steps, backfill migration jobs and column drop migration timing are being written up." },
+  { id: "mem-065", scope: "project", reviewState: "approved", type: "howto", tags: ["oncall", "incident"], body: "Incident severity one pages the primary oncall immediately; severity two waits for business hours unless customer data is at risk." },
+  { id: "mem-066", scope: "project", reviewState: "draft", type: "fact", tags: ["oncall", "incident"], body: "Oncall incident notes: incident severity, primary oncall paging, severity two incident handling and oncall rotation links live in the incident doc." },
+  { id: "mem-067", scope: "project", reviewState: "proposed", type: "decision", tags: ["cache", "redis"], body: "Proposal: move session cache from Redis to the edge KV store to cut cross-region latency; awaiting platform sign-off." },
+  { id: "mem-068", scope: "project", reviewState: "draft", type: "fact", tags: ["cache", "redis"], body: "Session cache scratch notes: redis session cache, edge KV cache, cache latency measurements and session cache TTL guesses." },
 ];
 
 export const QUERIES: FixtureQuery[] = [
@@ -243,4 +265,12 @@ export const QUERIES: FixtureQuery[] = [
   { query: "release train schedule release branch thursday", gold: ["mem-055"], note: "feedback: useful mem vs retrieved-only distractor", slice: "feedback" },
   { query: "database backup retention restore drill schedule", gold: ["mem-057"], note: "feedback: useful mem vs retrieved-only distractor", slice: "feedback" },
   { query: "SSO OIDC internal tools password login", gold: ["mem-059"], note: "feedback: useful mem vs retrieved-only distractor", slice: "feedback" },
+
+  // ---- D109 project-scope tier (D30 review tiers, both scopes) ----
+  { query: "API gateway rate limit per client", gold: ["mem-061"], note: "project: approved beats lexically-heavier draft", slice: "project", scopes: ["personal", "project"] },
+  { query: "schema migration expand contract backfill", gold: ["mem-063"], note: "project: published beats proposed", slice: "project", scopes: ["personal", "project"] },
+  { query: "incident severity one page primary oncall", gold: ["mem-065"], note: "project: approved beats draft", slice: "project", scopes: ["personal", "project"] },
+  { query: "session cache redis edge KV proposal", gold: ["mem-067"], note: "project: proposed beats draft", slice: "project", scopes: ["personal", "project"] },
+  { query: "gateway burst allowance platform review", gold: ["mem-061"], note: "project: approved, exact terms", slice: "project", scopes: ["personal", "project"] },
+  { query: "production deploy release branch", gold: ["mem-001"], note: "project slice control: personal gold still found in both-scope search", slice: "project", scopes: ["personal", "project"] },
 ];

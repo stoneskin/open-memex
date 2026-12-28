@@ -37,7 +37,7 @@ interface Check {
   detail: string;
 }
 
-// D64: the MCP server exposes thirteen tools; checking only the seven the
+// D64: the MCP server exposes fourteen tools; checking only the eight the
 // opencode plugin carries let a half-registered server pass as healthy.
 const EXPECTED_TOOLS = [
   "memory_add",
@@ -53,6 +53,7 @@ const EXPECTED_TOOLS = [
   "memory_promote",
   "memory_resolve",
   "memory_pr_status",
+  "memory_recall",
 ];
 
 function nodeCheck(): Check {

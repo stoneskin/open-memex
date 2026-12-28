@@ -80,9 +80,9 @@ try {
   const tools = await req("tools/list", {});
   const names = (tools.result?.tools ?? []).map((t: any) => t.name).sort();
   check(
-    "tools/list has 13 memory tools",
+    "tools/list has 14 memory tools",
     JSON.stringify(names) ===
-      JSON.stringify(["memory_add", "memory_forget", "memory_list", "memory_pr_status", "memory_promote", "memory_propose", "memory_resolve", "memory_search", "memory_status", "memory_submit", "memory_supersede", "memory_useful", "memory_workingstate"]),
+      JSON.stringify(["memory_add", "memory_forget", "memory_list", "memory_pr_status", "memory_promote", "memory_propose", "memory_recall", "memory_resolve", "memory_search", "memory_status", "memory_submit", "memory_supersede", "memory_useful", "memory_workingstate"]),
     names.join(","),
   );
   // D76: annotations must tell the truth — pr_status mutates with apply=true.
@@ -259,6 +259,21 @@ try {
 
   const wsClear = await req("tools/call", { name: "memory_workingstate", arguments: { action: "clear" } });
   check("workingstate clear works (D89)", (wsClear.result?.content?.[0]?.text ?? "").includes("deleted"), (wsClear.result?.content?.[0]?.text ?? "").slice(0, 120));
+
+  // D109 memory_recall: wake call (no query) + query recall.
+  const recallWake = await req("tools/call", { name: "memory_recall", arguments: {} });
+  const recallWakeText: string = recallWake.result?.content?.[0]?.text ?? "";
+  check("memory_recall wake lists recent memories (D109)",
+    recallWakeText.includes("## Recent memories") && recallWakeText.includes("id="),
+    recallWakeText.slice(0, 160));
+  const recallQuery = await req("tools/call", {
+    name: "memory_recall",
+    arguments: { query: "mcp e2e probe" },
+  });
+  const recallQueryText: string = recallQuery.result?.content?.[0]?.text ?? "";
+  check("memory_recall query returns ranked hits with ids (D109)",
+    recallQueryText.includes('## Recall: "mcp e2e probe"') && recallQueryText.includes("id="),
+    recallQueryText.slice(0, 160));
 
 } finally {
   child.kill();

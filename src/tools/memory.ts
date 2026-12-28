@@ -12,6 +12,7 @@ import {
   forgetMemory,
   markMemoryUseful,
   workingStateMemory,
+  recallMemories,
   memoryAddArgs,
   memorySearchArgs,
   memoryListArgs,
@@ -19,6 +20,7 @@ import {
   memoryForgetArgs,
   memoryUsefulArgs,
   memoryWorkingStateArgs,
+  memoryRecallArgs,
   TOOL_DESCRIPTIONS,
   withOutboxNote,
 } from "./ops.ts";
@@ -125,5 +127,14 @@ export function makeTools(getScope: () => Scope, cfg: MyOMemoryConfig) {
     },
   });
 
-  return { memory_add, memory_search, memory_list, memory_forget, memory_supersede, memory_useful, memory_workingstate };
+  const memory_recall = tool({
+    description: TOOL_DESCRIPTIONS.memory_recall,
+    args: memoryRecallArgs,
+    async execute(args) {
+      syncFirst();
+      return recallMemories(getScope, cfg, args);
+    },
+  });
+
+  return { memory_add, memory_search, memory_list, memory_forget, memory_supersede, memory_useful, memory_workingstate, memory_recall };
 }

@@ -11,25 +11,25 @@ docs, not here.
 
 - [x] D37/D39 — add `canonical_ref` frontmatter field (RAW-RAG also needs it as
   a raw-evidence anchor). Done in PR #105 (0.13.0-alpha.2).
-- [ ] D61 — auto-draft (deferred until memory visibility shipped; D68/D70
-  visibility has shipped).
+- [x] D61 — auto-draft. Done in D109 (0.15.0-alpha.6): `auto-draft add|list`
+  stages checkpoint drafts in the pool for human confirm.
 - [ ] D77 — run the MemoryAgentBench second external data point.
-- [ ] D78/D95 — threshold learning pass over `curation_feedback` (data only
-  today; the SIM §18 note has a candidate schema; D77 useful counts not
-  consumed yet).
+- [x] D78/D95 — threshold learning. Done in D109 as suggestion report only
+  (`curate thresholds`); thresholds never change automatically.
 - [x] D88/D91/D97 — LLM-half remainder: candidate generation
   (`graph semantic`), `semantic` column on `graph_edges` + `refreshGraph`
   preservation rule, review-accept/decline of staged verdicts; wiki pages
   deferred to v1.1. (D102, 0.13.0-alpha.4; missing-page proposals + wiki
   pages still open.)
-- [ ] D92 — auto zombie demote/eviction.
+- [x] D92 — zombie review queue. Done in D109 (`zombies` CLI, marking
+  only; no automatic demote/eviction).
 - [x] Zones — specs drafted 2026-11-26
   (`docs/design/three-tier-zones.md`), thinktank-reviewed, zones spec
   reviewed and Q1–Q8 all decided 2026-12-07 per the spec's
   recommendations; v1 (observation-only) built 2026-12-07 (D101,
   0.13.0-alpha.3): policy, scope-relative staging, counting-rule fix,
   `zones` CLI + sync-status report, staging recall@5 1.000 on the fixture.
-- [ ] Auto-capture — spec drafted 2026-11-26
+- [x] Auto-capture — spec drafted 2026-11-26
   (`docs/design/auto-capture.md`), thinktank-reviewed; direction revised
   2026-12-13 per Stone (global pending pool, any-project session-start
   announcement, daily cron organizer; no privacy isolation between one
@@ -39,10 +39,10 @@ docs, not here.
   the A1-measured event shapes + pending-ledger announcement, D106,
   0.15.0-alpha.3), and slice 3 expanded (batch review CLI +
   organizer-lite dedupe + rule tightening after the 1114-row
-  observation, D107, 0.15.0-alpha.4) built; slice 4 remains — daily
-  organizer (expiry cleanup + digest; semantic auto-merge downgraded
-  to proposal-only in D107).
-- [ ] Retrieval-eval fixture — project-scope tier.
+  observation, D107, 0.15.0-alpha.4) and slice 4 (daily organizer
+  expiry + digest + `/memex-capture`, D109, 0.15.0-alpha.6) built.
+- [x] Retrieval-eval fixture — project-scope tier. Done in D109
+  (68 memories + 53 queries; project slice R@1 0.833 / MRR 0.917).
 - [ ] Cross-agent study.
 - [ ] Injection-cost discipline (on-demand loading).
 - [ ] Read-less compression.
@@ -63,8 +63,8 @@ docs, not here.
 - [ ] D70 — HTML i18n + size cap for very large stores.
 - [ ] D7 — RRF / general hybrid needs its own gate (embeddings as
   retriever/default already judged FAIL, not to do).
-- [ ] `memory_recall` — 13th-tool call: needs one design justification (the
-  meow §18 note adds `session_search` as justification).
+- [x] `memory_recall` — built as the 14th tool in D109 (meow
+  `session_search` justification; wake/resume one-call recall).
 
 ## Confirm & archive (no code, just confirm)
 

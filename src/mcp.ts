@@ -44,6 +44,7 @@ import {
   resolveMemoryOp,
   prStatusOp,
   workingStateMemory,
+  recallMemories,
   memoryAddArgs,
   memorySearchArgs,
   memoryListArgs,
@@ -57,6 +58,7 @@ import {
   memoryPrStatusArgs,
   memoryWorkingStateArgs,
   memoryUsefulArgs,
+  memoryRecallArgs,
   TOOL_DESCRIPTIONS,
   withOutboxNote,
   type ToolResult,
@@ -87,7 +89,7 @@ const SERVER_VERSION: string = (() => {
 const SERVER_INSTRUCTIONS = `You are connected to an open-memex local memory MCP server.
 Its tools are memory_add, memory_search, memory_list, memory_supersede,
 memory_forget, memory_useful, memory_workingstate, memory_status, memory_submit,
-memory_propose, memory_promote, memory_resolve, memory_pr_status — always call
+memory_propose, memory_promote, memory_resolve, memory_pr_status, memory_recall — always call
 them by these full names.
 
 - Session start (the wake ritual): treat these instructions as already-known
@@ -105,7 +107,7 @@ them by these full names.
   them (one line each) and ask the user which ones to sync into the repo;
   sync NOTHING the user did not name. Capture candidates are staged, NOT
   saved — never treat them as memories; review is the
-  \`open-memex capture-review\` CLI, only when the user asks. If you already raised the pending line this session, don't
+  \`open-memex capture-review\` CLI (or \`/memex-capture\` in opencode), only when the user asks. If you already raised the pending line this session, don't
   raise it again. When the server reports nothing pending, do nothing.
 - When the user says "sync memory" (or "同步记忆"), call memory_status,
   summarize the outbox drafts (one line each), and ask which ones to sync.
@@ -386,6 +388,16 @@ export async function runMcpServer() {
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
     withSync((args) => toMcp(workingStateMemory(getScope, cfg, args))),
+  );
+
+  server.registerTool(
+    "memory_recall",
+    {
+      description: TOOL_DESCRIPTIONS.memory_recall,
+      inputSchema: z.object(memoryRecallArgs),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    withSync((args) => toMcp(recallMemories(getScope, cfg, args))),
   );
 
   const transport = new StdioServerTransport();

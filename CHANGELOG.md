@@ -7,9 +7,32 @@ rationale behind each decision lives in the decision log in
 [docs/V2-DESIGN.md](docs/V2-DESIGN.md). Pre-release builds published under
 the `@alpha` tag are development snapshots and are not listed individually.
 
-## [Unreleased]
+## [0.15.0] - 2026-12-28
 
-- D109 seven-item batch (0.15.0-alpha.6): auto-capture slice 4 daily organizer (`capture-digest`: dedupe + 30-day expiry to an undoable `expired` status + digest file; schedule externally, no resident process), `/memex-capture` opencode command (init installs, uninstall removes), D61 auto-draft staging (`auto-draft add|list`, human confirm in `capture-review`, never saved directly), zombie review queue (`zombies`, marking only), threshold-learning suggestions (`curate thresholds`, report only), `memory_recall` as the 14th tool on both hosts (one-call wake/resume recall with evidence ids), and the retrieval-eval project-scope tier (68 memories + 53 queries; project slice recall@1 0.833 / MRR 0.917). No auto-save flip, no automatic demotion or threshold change, no publish in this batch.
+- D105/D106/D107 auto-capture, slices 1-3: completed turns stage memory
+  candidates into one global pending pool (deterministic Layer A rules, zero
+  LLM in the capture path, nothing saved without human accept). The opencode
+  plugin checkpoints each turn (`session.execution.succeeded` on v2,
+  `session.idle` on v1) and announces one count-only pending ledger at
+  session start. `open-memex capture-review` batch-reviews candidates
+  (grouped listing, per-id and bulk accept/decline/undo, exact-text fold and
+  exact-hash merge against saved memories; semantic similarity is
+  annotation-only, never auto-merged). Rules were tightened after a 9-day
+  observation (1114 candidates, ~124/day): class 1 is user
+  decision/correction/preference plus error-fix pairs only, tool calls
+  aggregate per turn, class-2 audit rows are off by default. `autoCapture`
+  config defaults on; set it off to disable staging and the ledger.
+  Upgrading the plugin requires restarting the opencode resident server
+  (`opencode service restart`), documented in both READMEs.
+
+- D108 MCP tool annotations corrected: six tools that rewrite or overwrite
+  files in place (`memory_promote`, `memory_resolve`, `memory_supersede`,
+  `memory_submit`, `memory_pr_status` apply mode, `memory_workingstate`)
+  were annotated `destructiveHint: false`; all six now carry `true`, with
+  the full annotation table pinned by a test. (Also backported to stable
+  as 0.14.1.)
+
+- D109 seven-item batch: auto-capture slice 4 daily organizer (`capture-digest`: dedupe + 30-day expiry to an undoable `expired` status + digest file; schedule externally, no resident process), `/memex-capture` opencode command (init installs, uninstall removes), D61 auto-draft staging (`auto-draft add|list`, human confirm in `capture-review`, never saved directly), zombie review queue (`zombies`, marking only), threshold-learning suggestions (`curate thresholds`, report only), `memory_recall` as the 14th tool on both hosts (one-call wake/resume recall with evidence ids), and the retrieval-eval project-scope tier (68 memories + 53 queries; project slice recall@1 0.833 / MRR 0.917). No auto-save flip, no automatic demotion or threshold change, no auto-save flip in this release.
 
 ## [0.14.0] - 2026-12-13
 

@@ -606,7 +606,7 @@ console.log("== MCP tools ==");
   const ann: Record<string, any> = Object.fromEntries((tools.result?.tools || []).map((t: any) => [t.name, t.annotations || {}]));
   const destructive = ["memory_forget","memory_promote","memory_pr_status","memory_resolve","memory_submit","memory_supersede","memory_workingstate"];
   const additive = ["memory_add","memory_propose","memory_useful"];
-  const readonly = ["memory_list","memory_search","memory_status"];
+  const readonly = ["memory_list","memory_search","memory_status","memory_recall"];
   ok("destructive tools annotated destructiveHint:true", destructive.every((n) => ann[n]?.destructiveHint === true), JSON.stringify(ann));
   ok("additive tools annotated destructiveHint:false", additive.every((n) => ann[n]?.destructiveHint === false), JSON.stringify(ann));
   ok("read-only tools annotated readOnlyHint:true", readonly.every((n) => ann[n]?.readOnlyHint === true), JSON.stringify(ann));

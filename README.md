@@ -536,8 +536,8 @@ If a secret slips through anyway, `open-memex forget <id>` deletes the memory.
 
 ## Tools the agent gets
 
-The MCP server exposes thirteen tools; the opencode native plugin exposes the
-seven core ones (marked ●). The other six are the team-review workflow tools —
+The MCP server exposes fourteen tools; the opencode native plugin exposes the
+eight core ones (marked ●). The other six are the team-review workflow tools —
 they only matter once you share memories through Git.
 
 | Tool | What it does |
@@ -549,6 +549,7 @@ they only matter once you share memories through Git.
 | ● `memory_forget`    | Delete a memory by id (`soft=true` hides it instead — retracted, one-way) |
 | ● `memory_workingstate` | Read/write/clear the per-project working-state note (§3.6, D89) — resumes an interrupted task; scratch state, never a memory |
 | ● `memory_useful`    | Mark a memory as useful (D77) — explicit confirmation only; exposure is counted separately as `retrieved_count` |
+| ● `memory_recall`    | One-call session recall (D109): working-state note + pending-capture count + query hits (or recent memories without a query), with evidence ids |
 | `memory_status`      | Show the sync queue (outbox drafts, repo review states, uncommitted files) plus the D77 reuse report |
 | `memory_submit`      | Curate (deterministic auto tier + one batch decision), then move named drafts into the repo memory dir (local branch + commit) |
 | `memory_propose`     | Copy personal memories into the project scope as review candidates |
@@ -705,8 +706,8 @@ deliberately tokenizer-free method, no new dependency):
 | Surface | Characters | ≈ Tokens | When |
 |---|---|---|---|
 | Session-start injection block | 2,125 | ~530 | once per session (not per turn) |
-| All 13 MCP tool descriptions | 8,814 | ~2,200 | once per session, at the MCP handshake |
-| Total | 10,939 | ~2,700 | |
+| All 14 MCP tool descriptions | 10,084 | ~2,520 | once per session, at the MCP handshake |
+| Total | 12,209 | ~3,050 | |
 
 These are approximations and they move with your memory sizes and config —
 re-run `node --experimental-strip-types scripts/token-cost.ts` to measure
@@ -716,7 +717,7 @@ this table must agree; update both together, never by hand.)
 ### Retrieval evaluation
 
 We measure recall on a checked-in synthetic fixture instead of asserting it:
-60 memories + 47 queries (exact terms, paraphrases, synonyms, Chinese,
+68 memories + 53 queries (exact terms, paraphrases, synonyms, Chinese,
 cross-language hard cases, synonym-only queries, D81 user-defined alias
 queries, and a D79 reuse-signal slice) — reproduce with
 `node --experimental-strip-types scripts/retrieval-eval.ts`.
@@ -1099,6 +1100,11 @@ open-memex capture-review           # batch-review candidates, grouped by scope/
 open-memex capture-review accept|decline|undo <id...>   # id prefixes OK
 open-memex capture-review decline --all --class 2        # bulk, filters: --scope/--class/--source
 open-memex capture-review organize  # exact-text fold + exact-hash merge (idempotent)
+open-memex capture-digest [--dry-run] [--retention-days N]  # daily organizer: dedupe + expiry (30d, undoable) + digest file at data root; schedule with cron/Task Scheduler
+open-memex auto-draft add "text"    # stage a checkpoint draft for human confirm (D61; never saved directly)
+open-memex auto-draft list          # pending auto-drafts awaiting capture-review
+open-memex zombies [--min N]        # zombie review queue: marking only, nothing demoted/deleted
+open-memex curate thresholds        # threshold-learning suggestions from curation feedback (report only)
 open-memex migrate --to-v2 [--dry-run]   # v1 data → v2 (renames user scope to personal)
 ```
 
@@ -1165,7 +1171,7 @@ resolution; a span that is itself a full sentence may carry the sentence's final
 period (the period may sit inside the span's closing quote). Model-generated edges cap at medium confidence, and only a human
 accept promotes one to high. The check verifies form, never truth — and it runs
 before staging, so a dropped verdict never reaches the review queue.
-The graph interface is CLI-only; the MCP surface stays at its thirteen memory
+The graph interface is CLI-only; the MCP surface stays at its fourteen memory
 tools.
 
 ## MCP server
@@ -1270,7 +1276,7 @@ Checks the Node version, config source, scope resolution for the current
 directory, and storage writability; verifies VS Code hasn't disabled MCP and
 that the Copilot CLI entry exists in the file Copilot actually reads (including
 a registry-policy block when `copilot` is on `PATH`); then boots a real MCP
-server and runs `initialize` + `tools/list` against it — all thirteen tools
+server and runs `initialize` + `tools/list` against it — all fourteen tools
 must show up. It also reports pre-rename `my-o-memory` leftovers if any editor
 config still references the old package name.
 

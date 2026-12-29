@@ -134,7 +134,7 @@ yet. Syncing them into the repo for review is an explicit, user-approved step:
   it. For outbox drafts, call \`memory_status\` to see them, summarize them
   (one line each), and ask the user which ones to sync. Sync NOTHING the
   user did not name. Staged candidates are NOT saved memories; review is
-  the \`open-memex capture-review\` CLI, only when the user asks.
+  the \`open-memex capture-review\` CLI (or \`/memex-capture\` in opencode), only when the user asks.
 - When the user says "sync memory" (or "同步记忆"), run the sync
   flow above: call \`memory_status\`, summarize the outbox drafts, and ask which
   ones to sync. ALWAYS use the \`memory_status\` tool for this — never browse
@@ -850,6 +850,46 @@ export function writeSkill(
   return "installed";
 }
 
+// ---------------------------------------------------------------------------
+// D109: /memex-capture in-session command (auto-capture spec §7). opencode
+// custom commands are Markdown files in <config>/command/; init installs the
+// bundled one alongside the opencode wiring (both native-plugin and MCP
+// modes — the command drives the capture-review CLI either way), uninstall
+// removes it. Copy, never clobber a customized file without --force.
+// ---------------------------------------------------------------------------
+
+export function memexCaptureCommandSource(pkgRoot: string = packageRoot()): string {
+  return path.join(pkgRoot, "commands", "memex-capture.md");
+}
+
+export function memexCaptureCommandTarget(env: DetectEnv = {}): string {
+  const home = env.home ?? os.homedir();
+  return path.join(
+    opencodeConfigDir(home, env.xdgConfigHome ?? process.env.XDG_CONFIG_HOME),
+    "command",
+    "memex-capture.md",
+  );
+}
+
+export function writeMemexCaptureCommand(
+  opts: { force?: boolean; pkgRoot?: string } & DetectEnv = {},
+): "installed" | "skipped" | "missing-source" {
+  const source = memexCaptureCommandSource(opts.pkgRoot ?? packageRoot());
+  if (!exists(source)) return "missing-source";
+  const target = memexCaptureCommandTarget(opts);
+  if (exists(target) && !opts.force) return "skipped";
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.copyFileSync(source, target);
+  return "installed";
+}
+
+export function removeMemexCaptureCommand(env: DetectEnv = {}): "removed" | "absent" {
+  const target = memexCaptureCommandTarget(env);
+  if (!exists(target)) return "absent";
+  fs.rmSync(target, { force: true });
+  return "removed";
+}
+
 /** Remove the open-memex skill installed by init for one client. */
 export function removeSkill(
   client: InitClient,
@@ -1072,6 +1112,13 @@ export async function initProject(opts: {
       }
       writeCopilotMcpJson(opts.force);
     }
+    if (client === "opencode") {
+      const cmd = writeMemexCaptureCommand({ force: opts.force });
+      if (cmd === "installed")
+        console.log(`  + /memex-capture command installed (${memexCaptureCommandTarget()})`);
+      else if (cmd === "skipped")
+        console.log(`  - /memex-capture command already present (use --force to refresh)`);
+    }
     if (!installSkill) continue;
     // D54: Agent Skills — user-level by design (init once), alongside the MCP wiring.
     const skill = writeSkill(client, { force: opts.force });
@@ -1291,6 +1338,7 @@ export async function uninstallProject(opts: {
     }
     // D54: remove the Agent Skill installed by init.
     bump(removeSkill(client));
+    if (client === "opencode") bump(removeMemexCaptureCommand());
   }
   // Copilot instructions: init may have written personal (default) or project.
   if (clients.some((c) => c !== "opencode")) {

@@ -51,6 +51,7 @@ import {
   readWorkingState,
   clearWorkingState,
 } from "../working-state.ts";
+import { poolDistribution } from "../capture/pool.ts";
 import {
   proposeMemories,
   promoteMemory,
@@ -112,6 +113,8 @@ export const TOOL_DESCRIPTIONS = {
     "Read, write, or clear the one ephemeral per-project working-state note (§3.6, D89): where an interrupted task stands, so a fresh session can resume. Scratch state, NOT durable knowledge — it never enters memory retrieval or a review ladder; any conclusion here that should outlive the task goes through the normal memory_add/checkpoint-proposal path instead. WRITE it (action=write, content required) when the user signals the session or task is wrapping up — body rubric: task summary (one paragraph), open files, last commands, where the work stands, next step; short by design, a scratch note, not a transcript. READ it when resuming work or when the user asks what they were doing. CLEAR it on the user's request only. The note lives outside memories/, the user can edit the plain file directly, and it expires after ttl_days (default 7) — expired notes are ignored and `audit` reports them.",
   memory_useful:
     "Mark an existing memory as useful (D77): record that it demonstrably paid off. Call it ONLY on an explicit signal — the user confirmed it helped ('that was the one', 'saved me again'), or your completed/accepted work clearly relied on that memory and the user saw the result. NEVER call it because a memory appeared in memory_search results, a memory_list inventory, or the session-start block: passive exposure never refreshes usefulness. Exposure is counted automatically under retrieved_count; the useful buckets increment only through this tool, a human approval at review, or a supersede. Useful is split automatically: useful_self for personal memories and unpublished project drafts (the author's own utility), useful_team for approved/published project memories (team knowledge reused) — pass kind only to override. Returns the cumulative counts and reuse_rate (useful / retrieved). The counters live in the local SQLite index, not in the Markdown source of truth, and never leave this machine.",
+  memory_recall:
+    "One-call session recall (D109, the session_search justification): the working-state note, the pending-capture count, and either the memories matching `query` (both scopes, ranked like memory_search) or, without a query, the most recent project + personal memories. Call it at session start when the injected block is missing or thin, or when resuming interrupted work and you need the raw evidence pointers (ids) behind a summary. It reads stored memories only — there is no transcript store, so it never invents session history. Query hits count as exposure like memory_search; the no-query recent list does not (wake surface, D101).",
 } as const;
 
 /** Shared zod input shapes (raw shape, not z.object — hosts wrap as needed). */
@@ -327,6 +330,17 @@ export const memoryUsefulArgs = {
     ),
 };
 export type MemoryUsefulArgs = z.infer<z.ZodObject<typeof memoryUsefulArgs>>;
+
+export const memoryRecallArgs = {
+  query: z
+    .string()
+    .optional()
+    .describe(
+      "Optional keywords. With a query: ranked matches from both scopes. Without: working-state note + most recent memories (the wake call).",
+    ),
+  limit: z.number().int().min(1).max(50).optional().describe("Max memories to return (default 8)."),
+};
+export type MemoryRecallArgs = z.infer<z.ZodObject<typeof memoryRecallArgs>>;
 
 function resolveScope(
   getScope: () => Scope,
@@ -937,4 +951,74 @@ export async function workingStateMemory(
     title: "memory: working-state",
     output: `[${status}]\n\n${note.content}`,
   };
+}
+
+/**
+ * D109 memory_recall (14th tool): one wake/resume call — working-state
+ * note + pending-capture count + query hits or recent memories.
+ * Justification (meow session_search, §18): agents resuming work need
+ * the raw evidence pointers in one call instead of stitching
+ * workingstate + search + list; the no-transcript rule (§3.5) means
+ * recall reads stored memories only.
+ */
+export async function recallMemories(
+  getScope: () => Scope,
+  cfg: MyOMemoryConfig,
+  args: MemoryRecallArgs,
+): Promise<ToolResult> {
+  const project = getScope();
+  const limit = args.limit ?? 8;
+  const sections: string[] = [];
+  if (cfg.workingStateEnabled) {
+    const note = readWorkingState(project.key, cfg.workingStateTtlDays);
+    if (note && !note.expired) {
+      sections.push(`## Working state\n${note.content}`);
+    }
+  }
+  const dist = poolDistribution();
+  if (dist.pendingTotal > 0) {
+    sections.push(
+      `## Pending capture candidates\n${dist.pendingTotal} staged, NOT saved — review: open-memex capture-review (only when the user asks).`,
+    );
+  }
+  const query = args.query?.trim();
+  if (query) {
+    const found = search(query, {
+      scopeKeys: [project.key, PERSONAL_SCOPE.key],
+      limit,
+      record: true,
+      feedback: cfg.feedbackWeighting,
+    });
+    const hits = (await applyCrossLingualRerank(query, found, cfg)).hits;
+    sections.push(
+      hits.length === 0
+        ? `## Recall: "${query}"\nNo memories matched.`
+        : `## Recall: "${query}"\n` +
+            hits
+              .map(
+                (h) =>
+                  `- [${h.scope_key === PERSONAL_SCOPE.key ? "personal" : "project"}/${h.type}]${hitStateLabel(h)} id=${h.id}\n  ${h.snippet.replace(/\s+/g, " ").trim()}`,
+              )
+              .join("\n"),
+    );
+    return { title: `memory: recall ${hits.length} result(s)`, output: sections.join("\n\n") };
+  }
+  const recent = [
+    ...list(project.key, { limit, record: false }).map((h) => ({ h, label: "project" })),
+    ...list(PERSONAL_SCOPE.key, { limit, record: false }).map((h) => ({ h, label: "personal" })),
+  ]
+    .sort((a, b) => (b.h.updated_at ?? 0) - (a.h.updated_at ?? 0))
+    .slice(0, limit);
+  sections.push(
+    recent.length === 0
+      ? "## Recent memories\n(none yet)"
+      : "## Recent memories\n" +
+          recent
+            .map(
+              ({ h, label }) =>
+                `- [${label}/${h.type}]${hitStateLabel(h)} id=${h.id}\n  ${h.snippet.replace(/\s+/g, " ").trim()}`,
+            )
+            .join("\n"),
+  );
+  return { title: "memory: recall", output: sections.join("\n\n") };
 }

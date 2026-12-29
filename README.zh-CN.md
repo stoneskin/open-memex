@@ -329,7 +329,7 @@ open-memex capture --dry-run "…"
 
 ## 助手拿到的工具
 
-MCP 服务器暴露十三个工具；opencode 原生插件暴露其中七个核心的（标 ●）。另外六个是团队评审工作流工具——只有当你通过 Git 共享记忆时才用得上。
+MCP 服务器暴露十四个工具；opencode 原生插件暴露其中八个核心的（标 ●）。另外六个是团队评审工作流工具——只有当你通过 Git 共享记忆时才用得上。
 
 | 工具 | 做什么 |
 |---|---|
@@ -340,6 +340,7 @@ MCP 服务器暴露十三个工具；opencode 原生插件暴露其中七个核�
 | ● `memory_forget`    | 按 id 删除一条记忆（`soft=true` 改为隐藏——retracted，单向） |
 | ● `memory_workingstate` | 读/写/清除每项目的工作状态笔记（§3.6，D89）——让被中断的任务得以续接；只是草稿状态，永远不会成为记忆 |
 | ● `memory_useful`    | 确认一条记忆有用（D77）——只认显式确认；被动的搜索/列表出现只计入 `retrieved_count`，绝不算有用 |
+| ● `memory_recall`    | 一次调用的会话回想（D109）：工作状态笔记 + 待评审候选数 + 查询命中（无查询则最近记忆），带证据 id |
 | `memory_status`      | 显示同步队列（outbox 草稿、仓库评审状态、未提交文件），并附带 D77 复用报告 |
 | `memory_submit`      | 先做策展（确定性自动层 + 一次批次决定），再把指定草稿移进仓库记忆目录（本地分支 + 提交） |
 | `memory_propose`     | 把个人记忆复制到项目作用域，作为评审候选 |
@@ -425,14 +426,14 @@ open-memex 的会话从已有上下文开始，而不是从提问开始：
 | 开销面 | 字符数 | ≈ token 数 | 时机 |
 |---|---|---|---|
 | 会话开始注入块 | 2,125 | ~530 | 每会话一次（不是每轮） |
-| 全部 13 个 MCP 工具描述 | 8,814 | ~2,200 | 每会话一次（MCP 握手时） |
-| 合计 | 10,939 | ~2,700 | |
+| 全部 14 个 MCP 工具描述 | 10,084 | ~2,520 | 每会话一次（MCP 握手时） |
+| 合计 | 12,209 | ~3,050 | |
 
 这些是约数，会随你的记忆大小和配置变化——跑 `node --experimental-strip-types scripts/token-cost.ts` 量你自己的数字，也用它重新生成 fixture 的数字。（脚本输出和这张表必须一致；两者一起改，绝不手改。）
 
 ### 检索效果评估
 
-我们用一份随仓库提交的 synthetic fixture 来度量召回率，而不是空口断言：60 条记忆 + 47 个查询（精确词、改写、同义词、中文、跨语言 hard case、纯同义词查询、D81 用户别名查询，以及 D79 复用信号切片），运行 `node --experimental-strip-types scripts/retrieval-eval.ts` 即可复现。当前基线（含 D80 的 index-time 同义词/翻译展开和 D81 的 query-time 用户别名展开，反馈加权默认关闭）：**recall@1 0.66、recall@5 0.98、MRR 0.80**。语料小且是合成的，请把它当回归守卫和起点，而不是真实场景的承诺。
+我们用一份随仓库提交的 synthetic fixture 来度量召回率，而不是空口断言：68 条记忆 + 53 个查询（精确词、改写、同义词、中文、跨语言 hard case、纯同义词查询、D81 用户别名查询，以及 D79 复用信号切片），运行 `node --experimental-strip-types scripts/retrieval-eval.ts` 即可复现。当前基线（含 D80 的 index-time 同义词/翻译展开和 D81 的 query-time 用户别名展开，反馈加权默认关闭）：**recall@1 0.66、recall@5 0.98、MRR 0.80**。语料小且是合成的，请把它当回归守卫和起点，而不是真实场景的承诺。
 
 可选的反馈加权（D79 第一刀，**默认关**）用 D77 复用计数器打破 BM25 的近平分：一条至少有 3 次检索记录、且 `reuse_rate` 更高的记忆，会在同一个 25% 分数段内排到前面。它不改 BM25 分数、不跨评审层级、不动样本不足的命中（新记忆保持原 BM25 位置）；有用性仍只来自显式信号，被动曝光永远不算。用 `open-memex config set feedbackWeighting true` 打开，`search --explain` 会逐条显示被提上来的命中。
 
@@ -688,6 +689,11 @@ open-memex capture-review           # 按 scope/class 分组批量评审候选
 open-memex capture-review accept|decline|undo <id...>   # id 前缀即可
 open-memex capture-review decline --all --class 2        # 批量，过滤：--scope/--class/--source
 open-memex capture-review organize  # exact-text 折叠 + exact-hash 合并（幂等）
+open-memex capture-digest [--dry-run] [--retention-days N]  # 每日 organizer：去重 + 过期清理（30 天，可撤销）+ 数据根目录 digest 文件；用 cron/任务计划程序定时
+open-memex auto-draft add "text"    # 把 checkpoint 草稿暂存待人确认（D61；绝不直接保存）
+open-memex auto-draft list          # 待 capture-review 确认的 auto-draft
+open-memex zombies [--min N]        # 僵尸评审队列：只标记，不降级不删除
+open-memex curate thresholds        # 基于策展反馈的阈值学习建议（只报告）
 open-memex migrate --to-v2 [--dry-run]   # v1 数据 → v2（把 user 作用域改名为 personal）
 ```
 
@@ -720,7 +726,7 @@ open-memex graph semantic [--limit N] [--json]   # 提议语义边的候选对�
 open-memex graph review --accept <id> | --decline <id> [--reason "..."] [--json]   # 人工审核一条已暂存裁决（D102）：接受写入 INFERRED/high 的边（重建后仍在）；拒绝带理由丢弃
 ```
 
-`lint` 只报告——不自动处理，由人决定。同一份报告就是 D78 提交前策展（D93/D95）的输入：`submit` 在策展前先打印它，它标出的近陈旧对正是 batch-confirm 屏幕的候选。语义边裁决（`graph verdict`，D97）只有同时满足以下条件才可暂存：两端都是 active 记忆、每段引用原文可在对应端点正文里逐字找到、关系句是一句且引用了两段原文、contradicts 边要注明处理状态；本身就是一整句的引用片段可以带上句末句号（句号可以落在引用片段的闭引号里）。模型生成的边置信度最高 medium，只有人接受后才能升到 high。检查只验形式、不验真假——而且在暂存之前就跑，不合格的裁决进不了审核队列。图谱接口仅限 CLI；MCP 表面保持十三个记忆工具不变。
+`lint` 只报告——不自动处理，由人决定。同一份报告就是 D78 提交前策展（D93/D95）的输入：`submit` 在策展前先打印它，它标出的近陈旧对正是 batch-confirm 屏幕的候选。语义边裁决（`graph verdict`，D97）只有同时满足以下条件才可暂存：两端都是 active 记忆、每段引用原文可在对应端点正文里逐字找到、关系句是一句且引用了两段原文、contradicts 边要注明处理状态；本身就是一整句的引用片段可以带上句末句号（句号可以落在引用片段的闭引号里）。模型生成的边置信度最高 medium，只有人接受后才能升到 high。检查只验形式、不验真假——而且在暂存之前就跑，不合格的裁决进不了审核队列。图谱接口仅限 CLI；MCP 表面保持十四个记忆工具不变。
 
 ## MCP 服务器
 
@@ -771,7 +777,7 @@ Windows 上已加载的 DLL 是锁定的：如果 open-memex 的 MCP 服务器�
 - Copilot CLI 不信任这个文件夹——项目级服务器和 prompt 模式会跳过未信任的目录。首次启动时确认信任即可。
 
 **感觉有问题——跑 `open-memex doctor`。**
-它检查 Node 版本、配置来源、当前目录的作用域解析、存储可写性，确认 VS Code 没有把 MCP 禁用，并确认 Copilot CLI 读的那个文件里有 open-memex 条目（`copilot` 在 PATH 上时还会报告 registry 策略拦截）；然后启动一个真实 MCP 服务器，对它跑 `initialize` + `tools/list`——十三个工具必须全部出现。它还会报告改名之前遗留的 `my-o-memory` 引用（如果某编辑器配置里还留着旧包名的话）。
+它检查 Node 版本、配置来源、当前目录的作用域解析、存储可写性，确认 VS Code 没有把 MCP 禁用，并确认 Copilot CLI 读的那个文件里有 open-memex 条目（`copilot` 在 PATH 上时还会报告 registry 策略拦截）；然后启动一个真实 MCP 服务器，对它跑 `initialize` + `tools/list`——十四个工具必须全部出现。它还会报告改名之前遗留的 `my-o-memory` 引用（如果某编辑器配置里还留着旧包名的话）。
 
 ## 常见问题
 

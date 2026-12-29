@@ -18,8 +18,12 @@ import { formatReuseReport } from "./reuse-report.ts";
 import { loadZoneReportData, pinMemory, unpinMemory, confirmLongTerm } from "./zones/store.ts";
 import { formatZoneReport } from "./zones/report.ts";
 import {
+  countExpirable,
+  expirePending,
   listCandidates,
   poolDistribution,
+  stageCandidates,
+  DEFAULT_RETENTION_DAYS,
   resolveCandidate,
   type CandidateFilter,
   type CandidateSource,
@@ -47,7 +51,7 @@ import {
   type Frontmatter,
 } from "./store/markdown.ts";
 import { loadConfig, configSource } from "./config.ts";
-import { paths, projectRoot, isInRepoMemoryFile } from "./paths.ts";
+import { paths, projectRoot, isInRepoMemoryFile, dataRootPath } from "./paths.ts";
 import { redact } from "./redact.ts";
 import { lengthNudge } from "./capture/length.ts";
 import { readWorkingState, clearWorkingState, workingStatePath } from "./working-state.ts";
@@ -59,6 +63,9 @@ import { lintGraph } from "./graph/lint.ts";
 import { formatCurationAction, formatBatchSummary, formatBatchProposal } from "./curate.ts";
 import { undoCuration, undoBatch } from "./store/curate.ts";
 import { loadCurationFeedback, formatCurationFeedback } from "./store/curation-feedback.ts";
+import { suggestThresholds, formatThresholdSuggestions } from "./curate-thresholds.ts";
+import { formatCaptureDigest } from "./capture/digest.ts";
+import { selectZombieReviewQueue, formatZombieReviewQueue, ZOMBIE_REVIEW_MIN_RETRIEVED } from "./zombie-review.ts";
 import { resolveMcpCommand, resolveCopilotMcpCommand } from "./init.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -274,7 +281,7 @@ decline leaves zero trace in the memory index; undo reverses either
 (accept-undo deletes the saved memory). Ids may be unique prefixes.
 
 Usage: open-memex capture-review [--scope <key>] [--class 1|2|3]
-         [--source user-text|tool-call|git-diff|decision-sentence]
+         [--source user-text|tool-call|git-diff|decision-sentence|auto-draft]
          [--limit N] [--no-organize] [--json]
        open-memex capture-review accept|decline|undo <id...>
        open-memex capture-review accept|decline --all
@@ -289,6 +296,56 @@ Examples:
   open-memex capture-review decline --all --class 2
   open-memex capture-review accept 01M9VTTJ
   open-memex capture-review undo 01M9VTTJ`,
+
+  "capture-digest": `Daily organizer for the auto-capture pool (slice 4, D109,
+spec docs/design/auto-capture.md §7): organizer-lite dedupe, expiry
+cleanup (pending rows past the retention window flip to expired —
+row kept, undoable, never auto-saved), and a digest file at the data
+root (pool distribution, class mix, accept/decline rates). Organizes
+and reports only; it never accepts, declines, or saves. Schedule it
+daily with cron / Task Scheduler; no resident process.
+
+Usage: open-memex capture-digest [--dry-run] [--retention-days N]
+         [--out <file>] [--json]
+
+Flags:
+  --dry-run          preview counts; change nothing, write no file
+  --retention-days   expiry window in days (default 30)
+  --out              digest path (default <data root>/capture-digest.md)
+  --json             machine-readable run summary
+
+Examples:
+  open-memex capture-digest
+  open-memex capture-digest --dry-run`,
+
+  "auto-draft": `Stage an agent checkpoint draft for human confirmation (D61
+auto-draft, D109): the draft lands in the auto-capture pending pool
+(source auto-draft), NOT in memory. It becomes a memory only when a
+human accepts it in capture-review; decline leaves zero trace.
+Visibility (D68/D70) shipped, so silent drafting is no longer
+surveillance-shaped — every draft is listed in capture-review and
+counted in the session-start ledger line.
+
+Usage: open-memex auto-draft add [--scope project|personal] "text"
+       open-memex auto-draft list [--json]
+
+Examples:
+  open-memex auto-draft add "Release branch is cut Thursdays; prod deploys only from release/*."
+  open-memex auto-draft list`,
+
+  zombies: `Zombie review queue (D92 follow-up, D109): active memories
+retrieved often but never confirmed useful, marked for a human
+decision. Marking only — nothing is demoted, evicted, or deleted.
+Decide per item: pin it, supersede it, or retire it deliberately.
+
+Usage: open-memex zombies [--min N] [--json]
+
+Flags:
+  --min   retrieved-count bar (default 5, the zones zombie bar)
+  --json  machine-readable queue
+
+Example:
+  open-memex zombies`,
 
   "sync-status": `Show the project memory sync pipeline: when the index last synced
 and what triggered it, drafts waiting in the outbox (appdata), memories in the
@@ -440,11 +497,13 @@ then tags) - and reports anything it cannot reverse instead of guessing.
 Usage: open-memex curate undo <id>
        open-memex curate undo --batch <batch-id>
        open-memex curate stats
+       open-memex curate thresholds [--json]
 
 Examples:
   open-memex curate undo 01ABC
   open-memex curate undo --batch b1a2b3c4d5
-  open-memex curate stats`,
+  open-memex curate stats
+  open-memex curate thresholds`,
 
   "pr-status": `Map the current branch's GitHub PR state back onto review_state:
 merged → published, approval → approved (approved_by = the reviewer),
@@ -704,7 +763,7 @@ Usage:
   open-memex distill-agents [--scope project|personal] [--type t1,t2] [--limit N] [-o <file>]
   open-memex submit <id...> [--branch <name>] [--base <branch>] [--no-curate] [--accept-batch|--decline-batch]
   open-memex unsubmit <id>
-  open-memex curate undo <id> | --batch <batch-id> | stats
+  open-memex curate undo <id> | --batch <batch-id> | stats | thresholds
   open-memex pr-status [--apply]
   open-memex reindex
   open-memex audit [--scope project|personal|both]
@@ -724,6 +783,9 @@ Usage:
   open-memex capture --dry-run "text"
   open-memex capture-review [accept|decline|undo <id...>|organize]
               [--all --scope <key> --class 1|2|3 --source S] [--dry-run] [--json]
+  open-memex capture-digest [--dry-run] [--retention-days N] [--out <file>] [--json]
+  open-memex auto-draft add [--scope project|personal] "text" | list [--json]
+  open-memex zombies [--min N] [--json]
   open-memex doctor
 
 Every command has its own help with description and examples:
@@ -746,8 +808,8 @@ first-turn injection); \`--yes\` accepts all defaults, and non-terminal runs nev
 \`open-memex config set <key> <value>\` changes those settings after install.
 
 Once installed globally (\`npm i -g open-memex\`) the \`open-memex\` command is
-available directly: \`open-memex mcp\` starts the stdio MCP server (13 tools, a superset of
-the opencode plugin's seven memory_* tools); \`open-memex mcp --print-config <client>\`
+available directly: \`open-memex mcp\` starts the stdio MCP server (14 tools, a superset of
+the opencode plugin's eight memory_* tools); \`open-memex mcp --print-config <client>\`
 prints a copy-paste MCP client config snippet.
 
 Scope defaults to \`project\` (derived from cwd's git remote or path).
@@ -2271,6 +2333,138 @@ function positionalArgs(argv: string[], booleans: ReadonlySet<string> = new Set(
   }
 
 
+
+  // D109 slice 4: daily organizer — dedupe + expiry + digest file.
+  // Organizes and reports only; never accepts/declines/saves (§7/A9).
+  if (cmd === "capture-digest") {
+    const booleans = new Set(["dry-run", "json"]);
+    const flags = parseFlags(rest, booleans);
+    const retentionDays = flags["retention-days"]
+      ? Number(flags["retention-days"])
+      : DEFAULT_RETENTION_DAYS;
+    if (!Number.isFinite(retentionDays) || retentionDays < 0) {
+      console.error(`capture-digest: --retention-days must be a non-negative number (got ${flags["retention-days"]})`);
+      process.exit(2);
+    }
+    const dryRun = flags["dry-run"] === "true";
+    let folded = 0;
+    let mergedIntoMemory = 0;
+    let expiredIds: string[] = [];
+    let wouldExpire = 0;
+    if (dryRun) {
+      wouldExpire = countExpirable(retentionDays);
+    } else {
+      const org = organizePool();
+      folded = org.folded;
+      mergedIntoMemory = org.mergedIntoMemory;
+      expiredIds = expirePending(retentionDays);
+    }
+    const dist = poolDistribution();
+    const digest = formatCaptureDigest(dist, {
+      folded,
+      mergedIntoMemory,
+      expired: dryRun ? wouldExpire : expiredIds.length,
+      retentionDays,
+      dryRun,
+    });
+    let outPath: string | null = null;
+    if (!dryRun) {
+      outPath = flags.out ?? path.join(dataRootPath(), "capture-digest.md");
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      const tmp = `${outPath}.tmp`;
+      fs.writeFileSync(tmp, digest, "utf8");
+      fs.renameSync(tmp, outPath);
+    }
+    if (flags.json === "true") {
+      console.log(JSON.stringify({
+        dryRun, retentionDays, folded, mergedIntoMemory,
+        expired: dryRun ? wouldExpire : expiredIds.length,
+        expiredIds, pending: dist.pendingTotal, digestPath: outPath,
+      }));
+    } else if (dryRun) {
+      console.log(digest);
+      console.log("dry-run: nothing changed, no digest file written.");
+    } else {
+      console.log(
+        `capture-digest: folded ${folded}, merged ${mergedIntoMemory} into saved memories, ` +
+          `expired ${expiredIds.length} (retention ${retentionDays}d), ${dist.pendingTotal} pending remain.\nDigest: ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  // D61 auto-draft (D109): stage a checkpoint draft in the pending
+  // pool for human confirmation — never saved directly.
+  if (cmd === "auto-draft") {
+    const sub = rest[0];
+    const booleans = new Set(["json"]);
+    const flags = parseFlags(rest.slice(1), booleans);
+    if (sub === "list") {
+      const drafts = listCandidates({ status: "pending", source: "auto-draft" });
+      if (flags.json === "true") {
+        console.log(JSON.stringify(drafts.map((d) => ({ id: d.id, scope: d.scope, text: d.text, createdAtMs: d.createdAtMs }))));
+      } else if (drafts.length === 0) {
+        console.log("No pending auto-drafts. Drafts appear here until accepted/declined in capture-review.");
+      } else {
+        console.log(`${drafts.length} pending auto-draft(s) — confirm in capture-review:`);
+        for (const d of drafts) console.log(`  ${d.id.slice(0, 14)} [${scopeLabel(d.scope)}] ${d.text}`);
+      }
+      return;
+    }
+    if (sub !== "add") usage();
+    const text = positionalArgs(rest.slice(1), booleans).join(" ").trim();
+    if (!text) usage();
+    const scope = resolveCliScope(flags, project);
+    const redacted = redact(text, cfg.redactPatterns);
+    const r = stageCandidates([{
+      sessionId: "auto-draft",
+      scope: scope.key,
+      turnNo: 0,
+      source: "auto-draft",
+      text: redacted.content,
+      evidence: { kind: "turn", ref: "checkpoint" },
+      proposedRoute: scope.key === PERSONAL_SCOPE.key ? "personal" : "project",
+      triageClass: 3,
+    }]);
+    if (r.stagedIds.length === 0) {
+      console.log("auto-draft: identical draft already pending; not duplicated.");
+    } else {
+      console.log(
+        `auto-draft staged ${r.stagedIds[0]} in ${scopeLabel(scope.key)} — NOT saved. ` +
+          `Confirm with: open-memex capture-review accept ${r.stagedIds[0]!.slice(0, 14)}` +
+          (redacted.hadSecret ? `\n[open-memex: a secret was masked in place (${redacted.matchedPattern}) before staging]` : ""),
+      );
+    }
+    return;
+  }
+
+  // D92 zombie review queue (D109): mark for human review only.
+  if (cmd === "zombies") {
+    const booleans = new Set(["json"]);
+    const flags = parseFlags(rest, booleans);
+    const min = flags.min ? Number(flags.min) : ZOMBIE_REVIEW_MIN_RETRIEVED;
+    if (!Number.isFinite(min) || min < 1) {
+      console.error(`zombies: --min must be a positive number (got ${flags.min})`);
+      process.exit(2);
+    }
+    syncScope(project.key, "cli");
+    syncScope(PERSONAL_SCOPE.key, "cli");
+    const reuse = loadReuseReport(
+      [
+        { scopeKey: project.key, label: "this project" },
+        { scopeKey: PERSONAL_SCOPE.key, label: "personal" },
+      ],
+      { zombieLimit: Number.POSITIVE_INFINITY },
+    );
+    const queue = selectZombieReviewQueue(reuse.zombies, min);
+    if (flags.json === "true") {
+      console.log(JSON.stringify({ minRetrieved: min, marked: queue.length, queue }));
+    } else {
+      console.log(formatZombieReviewQueue(queue, min));
+    }
+    return;
+  }
+
   // D107 slice 3: batch review of the auto-capture pool. Listing
   // runs organizer-lite first (exact fold + exact-hash merge;
   // semantic similarity is shown, never auto-merged). Accept saves
@@ -2755,6 +2949,16 @@ function positionalArgs(argv: string[], booleans: ReadonlySet<string> = new Set(
 
     if (sub === "stats") {
       console.log(formatCurationFeedback(loadCurationFeedback()));
+      return;
+    }
+
+    if (sub === "thresholds") {
+      const suggestions = suggestThresholds(loadCurationFeedback());
+      if (flags.json === "true" || rest.includes("--json")) {
+        console.log(JSON.stringify(suggestions));
+      } else {
+        console.log(formatThresholdSuggestions(suggestions));
+      }
       return;
     }
 

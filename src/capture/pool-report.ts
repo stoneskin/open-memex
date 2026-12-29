@@ -24,7 +24,7 @@ export interface PoolDistribution {
   /** Pending per triage class (§5). */
   pendingByClass: { 1: number; 2: number; 3: number };
   /** All rows by status, for the observation mix (§9). */
-  statusMix: { pending: number; accepted: number; declined: number; merged: number };
+  statusMix: { pending: number; accepted: number; declined: number; merged: number; expired: number };
   /** Epoch ms of the oldest pending row, null when none pending. */
   oldestPendingAtMs: number | null;
   /** Epoch ms of the last turn-end checkpoint (trigger health, D107). */
@@ -36,7 +36,7 @@ export const EMPTY_POOL_DISTRIBUTION: PoolDistribution = {
   pendingTotal: 0,
   pendingByScope: [],
   pendingByClass: { 1: 0, 2: 0, 3: 0 },
-  statusMix: { pending: 0, accepted: 0, declined: 0, merged: 0 },
+  statusMix: { pending: 0, accepted: 0, declined: 0, merged: 0, expired: 0 },
   oldestPendingAtMs: null,
   lastCheckpointAtMs: null,
 };
@@ -82,7 +82,7 @@ export function formatPoolReport(dist: PoolDistribution, nowMs: number = Date.no
   );
   lines.push(
     `  status mix: pending ${dist.statusMix.pending}, accepted ${dist.statusMix.accepted}, ` +
-      `declined ${dist.statusMix.declined}, merged ${dist.statusMix.merged} · ` +
+      `declined ${dist.statusMix.declined}, merged ${dist.statusMix.merged}, expired ${dist.statusMix.expired} · ` +
       `oldest pending: ${pendingAgeLabel(dist.oldestPendingAtMs, nowMs)}`,
   );
   return lines;

@@ -26,10 +26,16 @@ import { openDatabase } from "../store/db.ts";
 import { ulid } from "../store/markdown.ts";
 import { EMPTY_POOL_DISTRIBUTION, type PoolDistribution } from "./pool-report.ts";
 
-export type CandidateSource = "user-text" | "tool-call" | "git-diff" | "decision-sentence";
+export type CandidateSource =
+  | "user-text"
+  | "tool-call"
+  | "git-diff"
+  | "decision-sentence"
+  /** D61 auto-draft: agent checkpoint draft, staged for human confirm. */
+  | "auto-draft";
 export type ProposedRoute = "project" | "personal" | "agents-md" | "discard";
 export type TriageClass = 1 | 2 | 3;
-export type CandidateStatus = "pending" | "accepted" | "declined" | "merged";
+export type CandidateStatus = "pending" | "accepted" | "declined" | "merged" | "expired";
 
 export interface CandidateEvidence {
   kind: "turn" | "tool-call" | "diff-hunk";
@@ -356,6 +362,49 @@ export function undoToPending(id: string): boolean {
   );
 }
 
+export const DEFAULT_RETENTION_DAYS = 30;
+
+/**
+ * Slice 4 expiry (spec §7): pending rows older than the retention
+ * window flip to `expired` — never auto-saved, never deleted. The
+ * row stays in the pool as the trace (§2.7), and
+ * `capture-review undo <id>` flips it back to pending, so expiry is
+ * reversible like every other pool transition. Returns expired ids.
+ */
+export function expirePending(
+  retentionDays: number = DEFAULT_RETENTION_DAYS,
+  nowMs: number = Date.now(),
+): string[] {
+  if (!_poolDb && !fs.existsSync(capturePoolDbPath())) return [];
+  const cutoff = nowMs - retentionDays * 86_400_000;
+  const d = poolDb();
+  const rows = d
+    .prepare(
+      "SELECT id FROM pending_candidates WHERE status = 'pending' AND created_at < ? ORDER BY created_at ASC",
+    )
+    .all(cutoff) as { id: string }[];
+  if (rows.length === 0) return [];
+  d.prepare(
+    "UPDATE pending_candidates SET status = 'expired' WHERE status = 'pending' AND created_at < ?",
+  ).run(cutoff);
+  return rows.map((r) => r.id);
+}
+
+/** Pending rows that expiry would flip, without flipping (dry-run). */
+export function countExpirable(
+  retentionDays: number = DEFAULT_RETENTION_DAYS,
+  nowMs: number = Date.now(),
+): number {
+  if (!_poolDb && !fs.existsSync(capturePoolDbPath())) return 0;
+  const cutoff = nowMs - retentionDays * 86_400_000;
+  const row = poolDb()
+    .prepare(
+      "SELECT COUNT(*) AS n FROM pending_candidates WHERE status = 'pending' AND created_at < ?",
+    )
+    .get(cutoff) as { n: number };
+  return row.n;
+}
+
 export interface CandidateFilter {
   status?: CandidateStatus;
   scope?: string;
@@ -495,7 +544,7 @@ export function poolDistribution(): PoolDistribution {
     pendingTotal: byScope.reduce((sum, s) => sum + s.n, 0),
     pendingByScope: byScope.map((s) => ({ scope: s.scope, pending: s.n })),
     pendingByClass: { 1: 0, 2: 0, 3: 0 },
-    statusMix: { pending: 0, accepted: 0, declined: 0, merged: 0 },
+    statusMix: { pending: 0, accepted: 0, declined: 0, merged: 0, expired: 0 },
     oldestPendingAtMs: oldest.oldest,
     lastCheckpointAtMs: lastCheckpointAtMs(),
   };
@@ -509,7 +558,8 @@ export function poolDistribution(): PoolDistribution {
       row.status === "pending" ||
       row.status === "accepted" ||
       row.status === "declined" ||
-      row.status === "merged"
+      row.status === "merged" ||
+      row.status === "expired"
     ) {
       dist.statusMix[row.status] = row.n;
     }

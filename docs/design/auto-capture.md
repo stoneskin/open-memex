@@ -536,6 +536,19 @@ Zones §8 precedent, applied here:
   candidates (same scope, different sessions) must be to collapse into one row
   keeping every evidence pointer. Calibrated from observation data; until then
   exact-text matches only.
+- **Host note — opencode 2.70 (assessed 2026-12-29, no code change).**
+  Code Mode scripts can batch-call MCP tools inside one `execute` call.
+  Capture staging is bounded per turn (cap 8, tool calls aggregate to one
+  candidate, exact dedupe), so batch calls do not amplify the pool; batch
+  `memory_add` writes are fast-door saves already guarded by exact-duplicate
+  return and `destructiveHint`. Observation caliber: capture rate counts
+  turns, not tool calls — a Code Mode turn stages at most the same 8.
+  `explore` gaining `execute` by default breaks no assumption here (no agent
+  config ships with open-memex), and the new `opencode_api` permission needs
+  no classification (open-memex defines no permission layers). Compaction
+  checkpoints preserving subagents/tasks do not affect the first-turn wake
+  note; `persistent: true` server keep-alive does not change the documented
+  restart-after-upgrade requirement.
 
 ## Sources
 

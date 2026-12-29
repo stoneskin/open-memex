@@ -269,13 +269,27 @@ Two things that still bite:
   intermediate(s) to the same PEM file, one `BEGIN/END CERTIFICATE` block
   per certificate — Node 22 validates the chain strictly, and a root
   alone is not always enough.
-- **`cafile` replaces npm's default CA bundle** with just this file. On
-  this machine everything goes through Zscaler, so that is fine — but if
-  you later use the machine off the corporate network and npm starts
-  failing on public packages, remove the setting
-  (`npm config delete cafile`), or use the additive alternative
+- **`cafile` replaces npm's default CA bundle** with just this file. It
+  only works while Zscaler is re-signing your traffic. Off that network
+  (home, VPN off, Zscaler client stopped) public sites present their real
+  certificate chain (for example ISRG / Let's Encrypt), which is not in the
+  Zscaler-only file, so verification fails. npm then retries with growing
+  delays, so `npm install -g open-memex` looks like a **spinner that never
+  prints anything**. Check with `npm install -g open-memex --loglevel=http`
+  (you will see `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`), then remove the
+  setting (`npm config delete cafile`), or use the additive alternative
   `NODE_EXTRA_CA_CERTS` instead, which adds the Zscaler certificate to
-  Node's built-in list.
+  Node's built-in list and works on and off the corporate network.
+- **The same trap applies to other tools.** `SSL_CERT_FILE` (read by `gh`
+  and other Go programs) and `aws configure set ca_bundle` also replace the
+  trusted roots. Symptom with `gh`:
+  `tls: failed to verify certificate: x509: certificate signed by unknown
+  authority`. Off the Zscaler network, clear them:
+  `Remove-Item Env:SSL_CERT_FILE` (and
+  `[Environment]::SetEnvironmentVariable("SSL_CERT_FILE",$null,"User")` if
+  it was set permanently), `aws configure set ca_bundle ""`. If such a tool
+  must work both on and off Zscaler, point it at a merged bundle (system
+  roots plus the Zscaler root), never at the single Zscaler PEM.
 
 ### From source (for contributors)
 

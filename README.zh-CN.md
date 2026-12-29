@@ -180,7 +180,8 @@ npm install -g open-memex
 还有两处容易踩坑：
 
 - **导出格式错了。**文件打开是二进制而不是以 `-----BEGIN CERTIFICATE-----` 开头的文本，说明导出的是 DER 不是 Base-64——重新导出，或用命令转换：`openssl x509 -inform der -in zscaler-root.cer -out zscaler-root.pem`。如果只导了根证书安装还是报证书错误，可能是你们的环境还有中间证书：把中间证书追加到同一个 PEM 文件里，一个证书一个 `BEGIN/END CERTIFICATE` 块——Node 22 对证书链校验很严，光有根证书不一定够。
-- **`cafile` 会替换掉 npm 默认的 CA 列表**，只认你给的这个文件。这台机器的流量都走 Zscaler，所以没问题——但如果以后这台机器脱离公司网络使用，npm 开始对公共包报错，就是这个原因，删掉这条设置即可（`npm config delete cafile`），或者改用叠加式的 `NODE_EXTRA_CA_CERTS`，它是在 Node 内置列表上追加 Zscaler 证书，而不是替换。
+- **`cafile` 会替换掉 npm 默认的 CA 列表**，只认你给的这个文件。它只在 Zscaler 重签流量时有效。一旦离开那种网络（在家、VPN 关闭、Zscaler 客户端停止），公共网站给出的是真实证书链（例如 ISRG / Let's Encrypt），不在只含 Zscaler 的文件里，校验就会失败。npm 随后会以越来越长的间隔重试，所以 `npm install -g open-memex` 看起来就是**一直转圈、没有任何输出**。用 `npm install -g open-memex --loglevel=http` 可以看到 `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`；然后删掉这条设置（`npm config delete cafile`），或者改用叠加式的 `NODE_EXTRA_CA_CERTS`，它是在 Node 内置列表上追加 Zscaler 证书，在公司网络内外都能用。
+- **其他工具有同样的坑。** `SSL_CERT_FILE`（`gh` 等 Go 程序会读）和 `aws configure set ca_bundle` 同样是替换信任根。`gh` 的症状是 `tls: failed to verify certificate: x509: certificate signed by unknown authority`。离开 Zscaler 网络时请清掉：`Remove-Item Env:SSL_CERT_FILE`（如果设成了永久用户变量，再执行 `[Environment]::SetEnvironmentVariable("SSL_CERT_FILE",$null,"User")`），以及 `aws configure set ca_bundle ""`。如果某个工具必须在 Zscaler 内外都能用，请让它指向合并后的 bundle（系统根证书加 Zscaler 根证书），不要指向单独的 Zscaler PEM。
 
 ### 从源码安装（给贡献者）
 
